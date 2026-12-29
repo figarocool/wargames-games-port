@@ -82,8 +82,9 @@ jobs:
         env:
           HOMEBREW_NO_ASK: 1
         run: |
-          brew install sdl2 sdl2_mixer pkg-config
-          pkg-config --cflags --libs sdl2 SDL2_mixer
+          brew install sdl2 sdl2_mixer pkg-config readline
+          # readline e' tenuta da parte: senza questo pkg-config non trova SDL2_mixer.
+          echo "PKG_CONFIG_PATH=$(brew --prefix readline)/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - name: Build macOS executable
         run: |
