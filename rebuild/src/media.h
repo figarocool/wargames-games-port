@@ -7,20 +7,27 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+enum { FOTOGRAMMI_PRONTI = 6 };
+
 typedef struct {
     pid_t decoder_pid;
     int video_pipe;
     int audio_pipe;
-    int video_eof;
-    int audio_eof;
     int failed;
     size_t frame_size;
-    size_t frame_used;
-    uint8_t *frame_pixels;
-    SDL_Surface *grezzo;     /* il fotogramma come esce da ffmpeg */
+    uint8_t *frame_pixels;   /* FOTOGRAMMI_PRONTI fotogrammi, usati a giro */
     SDL_Surface *fotogramma; /* allargato a 800x600, pronto da mostrare */
     SDL_AudioDeviceID audio_device;
+    /* Due thread leggono da ffmpeg; "chiave" protegge i campi qui sotto. */
+    SDL_Thread *legge_video, *legge_audio;
+    SDL_mutex *chiave;
+    SDL_cond *posto;         /* si e' liberato un posto fra i fotogrammi */
+    int primo, pronti;
+    int video_eof, audio_eof, basta;
+    /* Tempo del filmato. */
     uint32_t next_frame_at;
+    int saltati, partito;
+    uint32_t fermato_a;
 } MediaPlayer;
 
 typedef struct {

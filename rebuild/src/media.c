@@ -247,10 +247,60 @@ static void close_child_pipes(MediaPlayer *player) {
     close_fd(&player->audio_pipe);
 }
 
-/* Make a decoder output pipe non-blocking so SDL keeps responding to input. */
-static int set_nonblocking(int fd) {
-    int flags = fcntl(fd, F_GETFL, 0);
-    return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+/* I tubi di Linux possono essere piccolissimi (8 KB, quando l'utente ne ha gia'
+   molti aperti) e un fotogramma supera il milione di byte: letti fra un disegno e
+   l'altro il filmato andrebbe al rallentatore. Due thread leggono di continuo. */
+static ssize_t leggi_tubo(int fd, void *dove, size_t quanti) {
+    ssize_t letti;
+    do letti = read(fd, dove, quanti); while (letti < 0 && errno == EINTR);
+    return letti;
+}
+
+static int thread_video(void *dati) {
+    MediaPlayer *player = dati;
+    for (;;) {
+        SDL_LockMutex(player->chiave);
+        while (player->pronti == FOTOGRAMMI_PRONTI && !player->basta) SDL_CondWait(player->posto, player->chiave);
+        int basta = player->basta, libero = (player->primo + player->pronti) % FOTOGRAMMI_PRONTI;
+        SDL_UnlockMutex(player->chiave);
+        if (basta) break;
+        uint8_t *dove = player->frame_pixels + (size_t)libero * player->frame_size;
+        size_t usati = 0;
+        while (usati < player->frame_size) {
+            ssize_t letti = leggi_tubo(player->video_pipe, dove + usati, player->frame_size - usati);
+            if (letti <= 0) break;
+            usati += (size_t)letti;
+        }
+        if (usati < player->frame_size) break;
+        SDL_LockMutex(player->chiave);
+        ++player->pronti;
+        SDL_UnlockMutex(player->chiave);
+    }
+    SDL_LockMutex(player->chiave);
+    player->video_eof = 1;
+    SDL_UnlockMutex(player->chiave);
+    return 0;
+}
+
+/* Il suono si legge senza mai fermarsi, altrimenti ffmpeg fermerebbe anche le
+   immagini. Non puo' accumularsene troppo: lo frenano gia' i fotogrammi. */
+static int thread_audio(void *dati) {
+    MediaPlayer *player = dati;
+    uint8_t buffer[8192];
+    size_t usati = 0;
+    for (;;) {
+        ssize_t letti = leggi_tubo(player->audio_pipe, buffer + usati, sizeof(buffer) - usati);
+        if (letti <= 0) break;
+        usati += (size_t)letti;
+        size_t interi = usati & ~(size_t)3; /* due canali da 16 bit */
+        if (player->audio_device) SDL_QueueAudio(player->audio_device, buffer, (uint32_t)interi);
+        memmove(buffer, buffer + interi, usati - interi);
+        usati -= interi;
+    }
+    SDL_LockMutex(player->chiave);
+    player->audio_eof = 1;
+    SDL_UnlockMutex(player->chiave);
+    return 0;
 }
 
 /* Fork FFmpeg to decode a game MPEG into raw video frames and PCM audio. */
@@ -259,12 +309,11 @@ int media_video_start(MediaPlayer *player, SDL_Window *finestra, const char *ass
     memset(player, 0, sizeof(*player));
     player->video_pipe = player->audio_pipe = -1;
     player->frame_size = (size_t)VIDEO_WIDTH * VIDEO_HEIGHT * 3;
-    player->frame_pixels = malloc(player->frame_size);
-    if (player->frame_pixels)
-        player->grezzo = SDL_CreateRGBSurfaceWithFormatFrom(player->frame_pixels, VIDEO_WIDTH, VIDEO_HEIGHT, 24,
-                                                            VIDEO_WIDTH * 3, SDL_PIXELFORMAT_RGB24);
+    player->frame_pixels = malloc(player->frame_size * FOTOGRAMMI_PRONTI);
+    player->chiave = SDL_CreateMutex();
+    player->posto = SDL_CreateCond();
     player->fotogramma = SDL_CreateRGBSurfaceWithFormat(0, VIDEO_WIDTH, 600, 32, SDL_PIXELFORMAT_ARGB8888);
-    if (!player->grezzo || !player->fotogramma) {
+    if (!player->frame_pixels || !player->chiave || !player->posto || !player->fotogramma) {
         player->failed = 1;
         media_video_stop(player);
         return 0;
@@ -311,12 +360,6 @@ int media_video_start(MediaPlayer *player, SDL_Window *finestra, const char *ass
     player->decoder_pid = child;
     player->video_pipe = video_fds[0];
     player->audio_pipe = audio_fds[0];
-    if (!set_nonblocking(player->video_pipe) || !set_nonblocking(player->audio_pipe)) {
-        player->failed = 1;
-        media_video_stop(player);
-        return 0;
-    }
-
     SDL_AudioSpec wanted = {0}, obtained = {0};
     wanted.freq = AUDIO_RATE;
     wanted.format = AUDIO_S16SYS;
@@ -324,68 +367,62 @@ int media_video_start(MediaPlayer *player, SDL_Window *finestra, const char *ass
     wanted.samples = 2048;
     player->audio_device = SDL_OpenAudioDevice(NULL, 0, &wanted, &obtained, 0);
     if (player->audio_device && obtained.freq == AUDIO_RATE && obtained.channels == 2 && obtained.format == AUDIO_S16SYS)
-        SDL_PauseAudioDevice(player->audio_device, 0);
+        ; /* parte insieme al primo fotogramma */
     else if (player->audio_device) {
         SDL_CloseAudioDevice(player->audio_device);
         player->audio_device = 0;
     }
     player->next_frame_at = SDL_GetTicks();
+    player->legge_video = SDL_CreateThread(thread_video, "video", player);
+    player->legge_audio = SDL_CreateThread(thread_audio, "audio", player);
+    if (!player->legge_video || !player->legge_audio) {
+        player->failed = 1;
+        media_video_stop(player);
+        return 0;
+    }
     return 1;
 }
 
-/* Feed decoded PCM into SDL's audio queue without allowing excessive delay. */
-static void fill_audio(MediaPlayer *player) {
-    if (player->audio_pipe < 0) return;
-    uint8_t buffer[8192];
-    while (!player->audio_eof) {
-        if (player->audio_device && SDL_GetQueuedAudioSize(player->audio_device) > AUDIO_RATE / 2 * 4) return;
-        ssize_t count = read(player->audio_pipe, buffer, sizeof(buffer));
-        if (count > 0) {
-            if (player->audio_device) SDL_QueueAudio(player->audio_device, buffer, (uint32_t)count);
-            continue;
-        }
-        if (count == 0) { player->audio_eof = 1; close_fd(&player->audio_pipe); }
-        else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-            player->audio_eof = 1;
-            close_fd(&player->audio_pipe);
-        }
-        break;
-    }
-}
-
-/* Poll decoder output, present a frame at 25 fps, and detect end of playback. */
+/* Prepara il fotogramma da mostrare, a 25 al secondo, e dice se e' finito. */
 int media_video_update(MediaPlayer *player) {
     if (!player || player->failed || player->decoder_pid <= 0) return 1;
-    fill_audio(player);
-    uint32_t now = SDL_GetTicks();
-    if (!player->video_eof && (int32_t)(now - player->next_frame_at) >= 0) {
-        while (player->frame_used < player->frame_size) {
-            ssize_t count = read(player->video_pipe, player->frame_pixels + player->frame_used,
-                                 player->frame_size - player->frame_used);
-            if (count > 0) player->frame_used += (size_t)count;
-            else if (count == 0) { player->video_eof = 1; close_fd(&player->video_pipe); break; }
-            else if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
-            else { player->video_eof = 1; close_fd(&player->video_pipe); break; }
+    int finito = 0;
+    for (;;) {
+        SDL_LockMutex(player->chiave);
+        int pronti = player->pronti, primo = player->primo;
+        finito = !pronti && player->video_eof && player->audio_eof;
+        SDL_UnlockMutex(player->chiave);
+        if (!pronti) break;
+        /* Il tempo parte dal primo fotogramma, non da quando si lancia ffmpeg. */
+        if (!player->partito) {
+            player->partito = 1;
+            player->next_frame_at = SDL_GetTicks();
+            if (player->audio_device) SDL_PauseAudioDevice(player->audio_device, 0);
         }
-        if (player->frame_used == player->frame_size) {
+        int32_t ritardo = (int32_t)(SDL_GetTicks() - player->next_frame_at);
+        if (ritardo < 0) break;
+        /* Se siamo indietro il fotogramma si salta, cosi' il filmato dura quanto
+           deve e resta insieme al suono. Uno ogni tanto si mostra comunque. */
+        int salta = ritardo > 80 && ++player->saltati < 5;
+        if (!salta) {
+            SDL_Surface *grezzo = SDL_CreateRGBSurfaceWithFormatFrom(
+                player->frame_pixels + (size_t)primo * player->frame_size, VIDEO_WIDTH, VIDEO_HEIGHT, 24,
+                VIDEO_WIDTH * 3, SDL_PIXELFORMAT_RGB24);
             /* L'originale allarga il filmato (800x592) a tutta la finestra. */
-            SDL_BlitScaled(player->grezzo, NULL, player->fotogramma, NULL);
-            player->frame_used = 0;
-            /* Si conta dal fotogramma prima, cosi' il filmato dura quanto deve. */
-            player->next_frame_at += 1000 / VIDEO_RATE;
-            if ((int32_t)(now - player->next_frame_at) > 200) player->next_frame_at = now;
+            if (grezzo) SDL_BlitScaled(grezzo, NULL, player->fotogramma, NULL);
+            SDL_FreeSurface(grezzo);
+            player->saltati = 0;
         }
+        SDL_LockMutex(player->chiave);
+        player->primo = (primo + 1) % FOTOGRAMMI_PRONTI;
+        --player->pronti;
+        SDL_CondSignal(player->posto);
+        SDL_UnlockMutex(player->chiave);
+        player->next_frame_at += 1000 / VIDEO_RATE;
+        if (!salta) break;
     }
-
-    int status;
-    pid_t ended = waitpid(player->decoder_pid, &status, WNOHANG);
-    if (ended == player->decoder_pid) {
-        player->decoder_pid = -1;
-        player->video_eof = 1;
-        player->audio_eof = 1;
-        close_child_pipes(player);
-    }
-    if (player->video_eof && (!player->audio_device || SDL_GetQueuedAudioSize(player->audio_device) == 0)) {
+    if (finito && (int32_t)(SDL_GetTicks() - player->next_frame_at) >= 0 &&
+        (!player->audio_device || SDL_GetQueuedAudioSize(player->audio_device) == 0)) {
         media_video_stop(player);
         return 1;
     }
@@ -393,7 +430,10 @@ int media_video_update(MediaPlayer *player) {
 }
 
 void media_video_pause(MediaPlayer *player, int fermo) {
-    if (player && player->audio_device) SDL_PauseAudioDevice(player->audio_device, fermo);
+    if (player->audio_device && player->partito) SDL_PauseAudioDevice(player->audio_device, fermo);
+    /* Il tempo passato in pausa non e' ritardo da recuperare. */
+    if (fermo) player->fermato_a = SDL_GetTicks();
+    else player->next_frame_at += SDL_GetTicks() - player->fermato_a;
 }
 
 const void *media_video_frame(const MediaPlayer *player) {
@@ -403,25 +443,35 @@ const void *media_video_frame(const MediaPlayer *player) {
 /* Stop FFmpeg and release its pipes, audio device, frame buffer, and texture. */
 void media_video_stop(MediaPlayer *player) {
     if (!player) return;
-    /* Prima si chiudono i tubi e si ferma di netto: ffmpeg, bloccato mentre
-       scrive, non risponderebbe a una richiesta gentile. */
-    close_child_pipes(player);
+    /* Si ferma ffmpeg di netto: i thread trovano il tubo chiuso ed escono. */
+    if (player->chiave) {
+        SDL_LockMutex(player->chiave);
+        player->basta = 1;
+        if (player->posto) SDL_CondSignal(player->posto);
+        SDL_UnlockMutex(player->chiave);
+    }
     if (player->decoder_pid > 0) {
         kill(player->decoder_pid, SIGKILL);
         waitpid(player->decoder_pid, NULL, 0);
     }
     player->decoder_pid = -1;
+    if (player->legge_video) SDL_WaitThread(player->legge_video, NULL);
+    if (player->legge_audio) SDL_WaitThread(player->legge_audio, NULL);
+    player->legge_video = player->legge_audio = NULL;
+    close_child_pipes(player);
+    if (player->posto) SDL_DestroyCond(player->posto);
+    if (player->chiave) SDL_DestroyMutex(player->chiave);
+    player->posto = NULL;
+    player->chiave = NULL;
     if (player->audio_device) {
         SDL_ClearQueuedAudio(player->audio_device);
         SDL_CloseAudioDevice(player->audio_device);
         player->audio_device = 0;
     }
-    if (player->grezzo) SDL_FreeSurface(player->grezzo);
     if (player->fotogramma) SDL_FreeSurface(player->fotogramma);
     free(player->frame_pixels);
-    player->grezzo = player->fotogramma = NULL;
+    player->fotogramma = NULL;
     player->frame_pixels = NULL;
-    player->frame_used = player->frame_size = 0;
 }
 #endif
 
