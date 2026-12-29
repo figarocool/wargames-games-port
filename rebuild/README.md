@@ -4,6 +4,33 @@ Questa è la ricostruzione e porting nativo in linguaggio C (C11 + SDL2) del vid
 
 Il codice C descrive ad alto livello le schermate, i comandi, le transizioni della storia, la gestione dei font TrueType e la riproduzione dei media; non contiene indirizzi fissi del programma originale né etichette opache del decompilatore. I file di reverse-engineering Ghidra sono conservati separatamente in `../re/` e non sono necessari per la compilazione del gioco.
 
+
+## Classica ed Estesa
+
+- `src/classica/` è la versione Classica: `classica.c` contiene i capitoli di
+  testo con le stesse regole dell'originale, `schermo.c` lo schermo di testo
+  100×37 da cui passa ogni lettera. Qui non vanno messe aggiunte.
+- `src/extended/` e i rami `extended_mode` di `main.c` sono l'Estesa: le novità
+  vanno solo lì.
+- L'italiano della Classica usa le stesse regole, con i testi tradotti; accetta
+  anche le risposte inglesi del film.
+
+## Controllo automatico con l'originale
+
+```
+make && python3 tools/confronto.py prova      # circa un minuto e mezzo
+python3 tools/confronto.py prova tris finale  # solo alcune scene
+python3 tools/confronto.py cattura            # rifà i riferimenti (serve Wargames.exe e Wine)
+```
+
+Gioca le scene di `scene_classica.json` su schermi virtuali, senza audio, e
+confronta ogni schermata punto per punto con le foto dell'originale salvate in
+`riferimenti/`. Zero differenze vuol dire identico; altrimenti dice dove e salva
+le due immagini affiancate in `evidence/ultima-prova/`. Servono `xvfb`,
+`xdotool`, `python3-numpy` e `python3-pil`.
+
+Non copre ancora: audio, tempi, filmati, NORAD e scansione telefonica.
+
 ## Compilazione e Avvio
 
 ### 1. Dipendenze

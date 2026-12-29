@@ -164,6 +164,12 @@ void media_phone_ring(GameAudio *audio) {
     Mix_PlayMusic(audio->phone_ring, 0);
 }
 
+void media_pause_all(GameAudio *audio, int fermo) {
+    if (!audio || !audio->ready) return;
+    if (fermo) { Mix_Pause(-1); Mix_PauseMusic(); }
+    else { Mix_Resume(-1); Mix_ResumeMusic(); }
+}
+
 /* Close a file descriptor once and mark it as unavailable. */
 static void close_fd(int *fd) {
     if (*fd >= 0) close(*fd);

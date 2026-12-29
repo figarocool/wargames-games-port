@@ -26,6 +26,8 @@
 #include <ctype.h>
 #include "media.h"
 #include "extended/extended.h"
+#include "classica/classica.h"
+#include "classica/schermo.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -223,6 +225,23 @@ typedef struct App {
     int network_sound_channel;
     uint32_t network_deadline;
 } App;
+
+/* Nella versione Classica questi momenti sono giocati per intero dal modulo
+   src/classica, che segue passo passo l'originale. Restituisce -1 per gli altri. */
+static int capitolo_classico(const App *a) {
+    if (a->extended_mode) return -1;
+    switch (a->stage) {
+    case DIAL_NUMBERS: return CAPITOLO_NUMERI;
+    case LOGON: return CAPITOLO_LOGON;
+    case GREETING: return CAPITOLO_SALUTO;
+    case MODEM_CONNECT: return CAPITOLO_RICHIAMATA;
+    case LOGON_AGAIN: return CAPITOLO_MCKITTRICK;
+    case LOGON_FINAL: return CAPITOLO_LOGON_FINALE;
+    case TIC_TAC_TOE: return CAPITOLO_TRIS;
+    case ENDING: return CAPITOLO_FINALE;
+    default: return -1;
+    }
+}
 
 /* Story helpers transition between named states and narrative cards. */
 static void start_stage(App *a, Stage stage, const char *background);
@@ -809,6 +828,10 @@ static const StoryCaption *caption_program_data(CaptionProgram program, int *cou
 
 /* Show the first caption in a chapter and remember the next story state. */
 static void start_caption_sequence(App *a, CaptionProgram program, Stage next_stage, const char *background) {
+    if (program == CAPTIONS_POST_HACK && !a->extended_mode) {
+        start_stage(a, MODEM_CONNECT, NULL); /* i cartelli sono parte del capitolo */
+        return;
+    }
     if (program == CAPTIONS_AFTER_SIMULATION && a->stage == CITIES) {
         a->caption_program = program;
         a->after_caption_stage = next_stage;
@@ -1658,6 +1681,7 @@ static void start_stage(App *a, Stage stage, const char *background) {
         fprintf(stderr, "stage=%d background=%s\n", (int)stage, background ? background : "(keep)");
     a->stage = stage;
     a->stage_started = SDL_GetTicks();
+    if (capitolo_classico(a) >= 0) return; /* se ne occupa il ciclo principale */
     if (stage == PLAY && a->deferred_voice[0]) {
         a->play_prompt_pending = 1;
         a->play_prompt_deadline = a->deferred_voice_deadline;
@@ -2577,6 +2601,8 @@ static void select_default_x11_visual(void) {
 #endif
 }
 
+static void present_rendered_frame(App *a);
+
 static void render_network_status(App *a) {
     SDL_Color cyan = {131, 237, 240, 255};
     for (int row = 0; row < 37; ++row) {
@@ -2604,7 +2630,7 @@ static void render_network_status(App *a) {
         }
         SDL_FreeSurface(surface);
     }
-    SDL_RenderPresent(a->renderer);
+    present_rendered_frame(a);
 }
 
 /* Draw either the title/scene art and WOPR terminal, or the active video frame. */
@@ -3103,9 +3129,12 @@ static void render(App *a) {
         if (!a->overview_ready && a->overview_line >= 14 &&
             a->overview_prompt < limit && a->overview_prompt_started) {
             int i = a->overview_prompt;
-            draw_block_cursor(a, (overview_prompts[i].column - 1 +
-                                  a->overview_prompt_visible[i]) * 8,
-                              (overview_prompts[i].row - 1) * 16, cyan);
+            /* Finita la frase parlata il cursore sparisce, anche se la voce continua. */
+            if (!overview_prompts[i].voice ||
+                a->overview_prompt_visible[i] < (int)strlen(get_overview_prompt_text(a, i)))
+                draw_block_cursor(a, (overview_prompts[i].column - 1 +
+                                      a->overview_prompt_visible[i]) * 8,
+                                  (overview_prompts[i].row - 1) * 16, cyan);
         }
         if (cities && a->target_mask)
             draw_text(a, a->first_target, 40, 544, cyan);
@@ -3217,8 +3246,9 @@ static void render(App *a) {
             SDL_Rect caption = {(W - width) / 2, 484, width, height};
             SDL_RenderCopy(a->renderer, a->caption_texture, NULL, &caption);
         }
-        draw_text(a, a->lang == LANG_IT ? "Premi Invio per continuare" : "Press Enter to continue",
-                  a->lang == LANG_IT ? 285 : 300, 556, (SDL_Color){105, 255, 184, 255});
+        if (a->extended_mode)
+            draw_text(a, a->lang == LANG_IT ? "Premi Invio per continuare" : "Press Enter to continue",
+                      a->lang == LANG_IT ? 285 : 300, 556, (SDL_Color){105, 255, 184, 255});
         present_rendered_frame(a);
         return;
     }
@@ -3322,6 +3352,30 @@ static void render(App *a) {
     present_rendered_frame(a);
 }
 
+/* Gioca il capitolo della Classica e passa a quello che lo segue. */
+static void gioca_capitolo_classico(App *a) {
+    int capitolo = capitolo_classico(a);
+    media_stop_voice(&a->audio);
+    if (!classica_gioca((Capitolo)capitolo, a->renderer, a->font, &a->audio, a->lang == LANG_IT)) {
+        a->running = 0;
+        return;
+    }
+    a->input[0] = 0;
+    set_background(a, NULL);
+    switch (capitolo) {
+    case CAPITOLO_NUMERI: start_stage(a, LOGON, NULL); break;
+    case CAPITOLO_LOGON: start_network_status(a); break;
+    case CAPITOLO_SALUTO: start_simulation_overview(a); break;
+    case CAPITOLO_RICHIAMATA: start_stage(a, LOGON_AGAIN, NULL); break;
+    case CAPITOLO_MCKITTRICK:
+        start_caption_sequence(a, CAPTIONS_NORAD_12_23, NORAD_CLIP_2, "Wargisld");
+        break;
+    case CAPITOLO_LOGON_FINALE: start_stage(a, TIC_TAC_TOE, NULL); break;
+    case CAPITOLO_TRIS: start_stage(a, ENDING, NULL); break;
+    default: a->running = 0; break;
+    }
+}
+
 /* Set up SDL, run the event loop, and release every audio/video/graphics resource. */
 int main(int argc, char *argv[]) {
     (void)argc; (void)argv;
@@ -3415,6 +3469,10 @@ int main(int argc, char *argv[]) {
         start_caption_sequence(&a, CAPTIONS_NORAD_12_23, NORAD_CLIP_2, "Wargisld");
     } else if (compare_start && strcmp(compare_start, "modem") == 0) {
         start_stage(&a, MODEM_CONNECT, NULL);
+    } else if (compare_start && strcmp(compare_start, "saluto") == 0) {
+        start_stage(&a, GREETING, "");
+    } else if (compare_start && strcmp(compare_start, "mckittrick") == 0) {
+        start_stage(&a, LOGON_AGAIN, "");
     } else if (compare_start && strcmp(compare_start, "montage") == 0) {
         start_simulation_montage(&a);
     } else if (compare_start && strcmp(compare_start, "post-sim") == 0) {
@@ -3469,9 +3527,32 @@ int main(int argc, char *argv[]) {
     }
     SDL_Event event;
     while (a.running) {
+        if (capitolo_classico(&a) >= 0) {
+            gioca_capitolo_classico(&a);
+            continue;
+        }
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) a.running = 0;
             else if (event.type == SDL_KEYDOWN) {
+                if (a.quit_dialog_active) {
+                    if (event.key.keysym.sym == SDLK_ESCAPE && !event.key.repeat)
+                        a.quit_dialog_active = 0;
+                    continue;
+                }
+                /* La Classica non ha scorciatoie: ESC chiede se uscire e
+                   INVIO non salta ne' scansione ne' filmati ne' cartelli. */
+                if (!a.extended_mode && a.stage != SELECT_LANGUAGE && !media_video_active(&a.video)) {
+                    if (event.key.keysym.sym == SDLK_ESCAPE) {
+                        a.quit_dialog_active = !event.key.repeat;
+                        continue;
+                    }
+                }
+                if (!a.extended_mode && !getenv("WARGAME_COMPARE_NETWORK_HOLD") &&
+                    (event.key.keysym.sym == SDLK_RETURN || event.key.keysym.sym == SDLK_KP_ENTER ||
+                     event.key.keysym.sym == SDLK_SPACE) &&
+                    (a.stage == INTRO || a.stage == PHONE || a.stage == SCANNING ||
+                     a.stage == STORY_CAPTION || media_video_active(&a.video)))
+                    continue;
                 if (a.stage == SELECT_LANGUAGE) {
                     if (event.key.keysym.sym == SDLK_1 || event.key.keysym.sym == SDLK_KP_1) {
                         a.lang = LANG_IT;
@@ -3669,6 +3750,9 @@ int main(int argc, char *argv[]) {
                 } else if (a.stage == PHONE) {
                     static const char required_scan_digits[] = "311399311437311767311936";
                     for (size_t i = 0; event.text.text[i] && a.stage == PHONE; ++i) {
+                        /* L'originale aspetta proprio la cifra giusta. */
+                        if (!a.extended_mode && event.text.text[i] != required_scan_digits[a.scan_digit_index])
+                            continue;
                         if (a.scan_digit_index < sizeof(required_scan_digits) - 1) {
                             a.scan_digits[a.scan_digit_index] = required_scan_digits[a.scan_digit_index];
                             a.scan_digit_index++;
@@ -3814,6 +3898,7 @@ int main(int argc, char *argv[]) {
         else render(&a);
     }
     SDL_StopTextInput();
+    schermo_chiudi();
     media_video_stop(&a.video);
     media_audio_close(&a.audio);
     if (a.background) SDL_DestroyTexture(a.background);

@@ -48,6 +48,8 @@ int media_sound_start(GameAudio *audio, const char *asset_name);
 int media_sound_loop_start(GameAudio *audio, const char *asset_name);
 void media_sound_stop(GameAudio *audio, int channel);
 void media_phone_ring(GameAudio *audio);
+/* Ferma o fa ripartire tutto l'audio (domanda di uscita). */
+void media_pause_all(GameAudio *audio, int fermo);
 
 /* Start a bundled MPEG clip; frames and sound are decoded by the ffmpeg CLI. */
 int media_video_start(MediaPlayer *player, SDL_Renderer *renderer, const char *asset_name);

@@ -62,6 +62,7 @@ jobs:
             $(pkg-config --cflags sdl2 SDL2_ttf SDL2_mixer) \
             -o wargame.exe \
             rebuild/src/main.c rebuild/src/media.c \
+            rebuild/src/classica/schermo.c rebuild/src/classica/classica.c \
             rebuild/src/extended/bank_hack.c rebuild/src/extended/panam_extended.c rebuild/src/extended/games_extended.c \
             -lmingw32 -lSDL2main $(pkg-config --libs sdl2 SDL2_ttf SDL2_mixer) -lm
 
@@ -87,6 +88,7 @@ jobs:
             $(pkg-config --cflags sdl2 SDL2_ttf SDL2_mixer) \
             -o wargame-macos \
             rebuild/src/main.c rebuild/src/media.c \
+            rebuild/src/classica/schermo.c rebuild/src/classica/classica.c \
             rebuild/src/extended/bank_hack.c rebuild/src/extended/panam_extended.c rebuild/src/extended/games_extended.c \
             $(pkg-config --libs sdl2 SDL2_ttf SDL2_mixer) -lm
           chmod +x ./wargame-macos
