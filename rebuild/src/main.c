@@ -116,6 +116,7 @@ int main(int argc, char *argv[]) {
     SDL_RenderSetLogicalSize(disegno, LARGHEZZA, ALTEZZA);
     media_audio_init(&audio);
     SDL_StartTextInput();
+    SDL_ShowCursor(SDL_DISABLE);
 
     gioca_storia();
 

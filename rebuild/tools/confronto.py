@@ -208,6 +208,8 @@ class Partita:
                     time.sleep(0.03)
                 self.ultima = self.aspetta_fermo(passo.get("ferma", 1.3), passo.get("entro", 45))
                 self.foto[passo["foto"]] = self.ultima
+                if self.scena.get("lunga"):
+                    print(f"       {self.scena['nome']}: {passo['foto']}", flush=True)
 
 
 def prepara_cartella(cartella, profilo):

@@ -35,17 +35,17 @@ Il gioco è compatibile con qualsiasi distribuzione Linux moderna (e compilabile
 #### Debian / Ubuntu / Linux Mint / Pop!_OS:
 ```bash
 sudo apt update
-sudo apt install build-essential pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-mixer-dev libx11-dev fonts-pc ffmpeg
+sudo apt install build-essential pkg-config libsdl2-dev libsdl2-mixer-dev libx11-dev ffmpeg
 ```
 
 #### Fedora / RHEL:
 ```bash
-sudo dnf install gcc make SDL2-devel SDL2_ttf-devel SDL2_mixer-devel libX11-devel ffmpeg
+sudo dnf install gcc make SDL2-devel SDL2_mixer-devel libX11-devel ffmpeg
 ```
 
 #### Arch Linux / Manjaro:
 ```bash
-sudo pacman -S base-devel sdl2 sdl2_ttf sdl2_mixer libx11 ffmpeg
+sudo pacman -S base-devel sdl2 sdl2_mixer libx11 ffmpeg
 ```
 
 ---
@@ -85,7 +85,7 @@ All'avvio, il menu principale consente di selezionare la lingua e la modalità d
 ```
 
 - **Modalità Classica**: Ricostruzione fedele dell'esperienza originale del videogioco e della narrazione cult del film.
-- **Versione Estesa**: Nuove possibilità di interazione, sistemi sbloccati ed elementi inediti tutti da scoprire esplorando e giocando.
+- **Versione Estesa**: la stessa storia della Classica, con più cose: sistemi da violare e giochi veri da scoprire strada facendo.
 
 ---
 
@@ -94,4 +94,5 @@ All'avvio, il menu principale consente di selezionare la lingua e la modalità d
 - **Licenza Software**: Rilasciato sotto licenza libera [GNU General Public License v3.0 (GPLv3)](LICENSE).
 - **Progetto originale (1995/2008)**: **Franco Togliatto** (FreeBASIC).
 - **Porting in C nativo ed estensioni (2026)**: **Stefano Basile** per **8Byte Software**.
+- **Forme delle lettere**: *Px IBM VGA8* di VileR (int10h.org), licenza CC BY-SA 4.0.
 - Tutti i marchi, loghi e riferimenti a *WarGames* (1983) appartengono ai rispettivi titolari (MGM / United Artists).
