@@ -1,18 +1,18 @@
 /*
- * La versione Classica: qui c'e' solo quello che fa il gioco originale.
- * Le aggiunte (partite vere, comandi nuovi) stanno in src/extended.
+ * I capitoli di dialogo della storia, uguali all'originale.
+ *
+ * Classica ed Estesa giocano questi stessi capitoli. Le aggiunte dell'Estesa
+ * stanno in src/extended e si aprono da qui solo dopo un schermo_esteso():
+ * senza quel controllo, qui va solo quello che fa il gioco originale.
  *
  * L'italiano segue le stesse regole dell'inglese: cambiano solo i testi e le
  * parole riconosciute.
  */
-#include "classica.h"
-#include "schermo.h"
+#include "comune.h"
+#include "../extended/extended.h"
 
 #include <math.h>
 #include <string.h>
-
-/* Testo nella lingua scelta */
-#define T(inglese, italiana) (schermo_italiano() ? (italiana) : (inglese))
 
 static const char SPAZI[] = "                                                    ";
 static int gioco_finito;
@@ -38,17 +38,48 @@ static int trova(Dove dove, const char *parole) {
 static int riconosci(Dove dove, const char *inglesi, const char *italiane) {
     return trova(dove, inglesi) || (schermo_italiano() && trova(dove, italiane));
 }
-static int e_uguale(const char *en, const char *it) { return riconosci(TUTTA, en, it); }
-static int comincia(const char *en, const char *it) { return riconosci(INIZIO, en, it); }
-static int finisce(const char *en, const char *it) { return riconosci(FINE, en, it); }
-static void dimentica(void) { risposta[0] = 0; }
+int e_uguale(const char *en, const char *it) { return riconosci(TUTTA, en, it); }
+int comincia(const char *en, const char *it) { return riconosci(INIZIO, en, it); }
+int finisce(const char *en, const char *it) { return riconosci(FINE, en, it); }
+void dimentica(void) { risposta[0] = 0; }
 
-static void suona(const char *nome) { media_sound(schermo_audio(), nome); }
-static void zitto(void) { media_sound_stop(schermo_audio(), 0); }
+void suona(const char *nome) { media_sound(schermo_audio(), nome); }
+void zitto(void) { media_sound_stop(schermo_audio(), 0); }
 
-static void scrivi_a(int riga, int colonna, const char *testo) {
+void scrivi_a(int riga, int colonna, const char *testo) {
     posiziona(riga, colonna);
     scrivi_riga(testo);
+}
+
+void fine_del_gioco(void) { gioco_finito = 1; }
+
+/* ---- Aggiunte dell'Estesa ------------------------------------------------ */
+
+static int contiene(const char *parole) {
+    while (*parole) {
+        char parola[32];
+        size_t n = strcspn(parole, "|");
+        memcpy(parola, parole, n);
+        parola[n] = 0;
+        if (strstr(risposta, parola)) return 1;
+        parole += n;
+        if (*parole) ++parole;
+    }
+    return 0;
+}
+
+/* Il gioco in piu' nominato nella risposta, o EXTRA_NESSUNO. */
+static Extra gioco_nominato(void) {
+    if (!schermo_esteso()) return EXTRA_NESSUNO;
+    if (contiene("Chess|Scacchi")) return EXTRA_SCACCHI;
+    if (contiene("Maze|Labirinto")) return EXTRA_LABIRINTO;
+    if (contiene("Blackjack|Black Jack")) return EXTRA_BLACKJACK;
+    if (contiene("Poker")) return EXTRA_POKER;
+    return EXTRA_NESSUNO;
+}
+
+static int chiede_giochi(void) {
+    return schermo_esteso() && (contiene("Games|Giochi") || comincia("Help", "Aiuto"));
 }
 
 /* ---- Lista dei numeri, banca e Pan Am ----------------------------------- */
@@ -66,6 +97,8 @@ static void banca(void) {
     posiziona(4, 9);
     scrivi("█");
     attendi_tasto();
+    /* L'originale riaggancia qui: nell'Estesa la banca risponde. */
+    if (schermo_esteso()) extra_gioca(EXTRA_BANCA);
 }
 
 static void pan_am(void) {
@@ -92,12 +125,19 @@ static void pan_am(void) {
     scrivi_a_macchina(domanda, 6, 1, CODA_NIENTE);
     posiziona(2, (int)strlen(domanda) + 1);
     leggi_riga(RIGA_CON_CURSORE);
-    if (!e_uguale("Paris", "Parigi")) return;
+    if (!e_uguale("Paris", "Parigi")) {
+        /* L'originale conosce solo Parigi e riaggancia; l'Estesa vola ovunque. */
+        if (schermo_esteso()) extra_gioca(EXTRA_PANAM);
+        return;
+    }
     domanda = T("Place of Departure: ", "Luogo di partenza: ");
     scrivi_a_macchina(domanda, 9, 1, CODA_NIENTE);
     posiziona(4, (int)strlen(domanda) + 2);
     leggi_riga(RIGA_CON_CURSORE);
-    if (!e_uguale("Chicago", "")) return;
+    if (!e_uguale("Chicago", "")) {
+        if (schermo_esteso()) extra_gioca(EXTRA_PANAM);
+        return;
+    }
     domanda = T("Name of Passenger: ", "Nome del passeggero: ");
     scrivi_a_macchina(domanda, 8, 1, CODA_NIENTE);
     posiziona(6, (int)strlen(domanda) + 2);
@@ -164,6 +204,7 @@ static void capitolo_numeri(void) {
         {"(311) 437 1883", 0}, {"(311) 437 2977", 7}, {"(311) 767 7285", 0},
         {"(311) 767 3795", 10}, {"(311) 936 3923", 0}, {"(311) 936 1493", 14}
     };
+    if (profilo_ricollegato()) return; /* si torna subito al WOPR */
     for (;;) {
         pulisci();
         posiziona(4, 17);
@@ -265,6 +306,16 @@ static void capitolo_logon(void) {
         int giochi = finisce("Games", "Giochi");
         int elenco = comincia("List", "Lista|Elenco|Elenca") && giochi;
         int franco = e_uguale("Franco", "");
+        int stefano = schermo_esteso() && e_uguale("Stefano|Stefano Basile|Basile", "");
+        if (stefano) {
+            pausa(1000);
+            riga_logon("**STEFANO BASILE**", 1);
+            pausa(1000);
+            riga_logon(T("PORTED & REWRITTEN FROM FRANCO TOGLIATTO'S FREEBASIC TO NATIVE C",
+                         "PORTING E REWRITING DAL FREEBASIC DI FRANCO TOGLIATTO IN C NATIVO"), 1);
+            pausa(500);
+            riga_logon("EMAIL: STEFANOBASILE@USA.COM", 0);
+        }
         if (franco) {
             pausa(1000);
             riga_logon("**FRANCO TOGLIATTO**", 1);
@@ -282,14 +333,15 @@ static void capitolo_logon(void) {
                          "CHE HANNO APPLICAZIONI TATTICHE E STRATEGICHE."), 0);
         }
         if (elenco) elenco_giochi();
-        if (!aiuto && !giochi && !comincia("List ", "Lista |Elenco |Elenca ") && !franco) {
+        if (!aiuto && !giochi && !comincia("List ", "Lista |Elenco |Elenca ") && !franco && !stefano) {
             riga_logon(T("CONNECTION NOT RECOGNIZED BY SYSTEM .....",
                          "CONNESSIONE NON RICONOSCIUTA DAL SISTEMA ....."), 1);
             pausa(1000);
             scrivi_a_macchina(T("-- CONNECTION TERMINATED -- ", "-- CONNESSIONE TERMINATA -- "),
                               1, 1, CODA_NIENTE);
+            profilo_scrivi_linea_caduta();
             pausa(2000);
-            gioco_finito = 1;
+            fine_del_gioco();
             return;
         }
     }
@@ -298,6 +350,9 @@ static void capitolo_logon(void) {
 }
 
 /* ---- Primo dialogo con Joshua ------------------------------------------- */
+
+static int chiede_il_tris(void);
+static void capitolo_tris(void);
 
 static void capitolo_saluto(void) {
     enum { SALUTO, COME_STAI, ERRORI, GIOCHIAMO, GIOCHIAMO_SUBITO, SCACCHI } punto = SALUTO;
@@ -332,6 +387,29 @@ static void capitolo_saluto(void) {
             cursore();
             pausa(1000);
             parla(T("SHALL WE PLAY A GAME?", "GIOCHIAMO A QUALCOSA?"), "Warswpag");
+        }
+        /* Estesa: i giochi della lista si giocano davvero, poi Joshua
+           ripropone la domanda. Chi risponde con la guerra segue la storia. */
+        Extra gioco = gioco_nominato();
+        if (gioco == EXTRA_NESSUNO && punto == SCACCHI && schermo_esteso() &&
+            e_uguale("Yes|Ok|Yes Please|Sure", "Si|Sì|Certo|Va Bene")) gioco = EXTRA_SCACCHI;
+        int tris = schermo_esteso() && chiede_il_tris();
+        if (gioco != EXTRA_NESSUNO || tris || (punto >= ERRORI && chiede_giochi())) {
+            punto = GIOCHIAMO_SUBITO;
+            if (tris) {
+                schermo_metti_da_parte();
+                capitolo_tris();
+                schermo_riprendi();
+            } else if (gioco != EXTRA_NESSUNO) extra_gioca(gioco);
+            else {
+                scrivi_a_macchina(T("CHESS, FALKEN'S MAZE, BLACKJACK, POKER, TIC TAC TOE, GLOBAL THERMONUCLEAR WAR.",
+                                    "SCACCHI, LABIRINTO DI FALKEN, BLACKJACK, POKER, TRIS, GUERRA TERMONUCLEARE GLOBALE."),
+                                  1, 0, CODA_A_CAPO_COL2);
+            }
+            dimentica();
+            insistenze = 0;
+            parla(T("SHALL WE PLAY A GAME?", "GIOCHIAMO A QUALCOSA?"), "Warswpag");
+            continue;
         }
         if (punto < GIOCHIAMO && insistenze) {
             punto = GIOCHIAMO_SUBITO;
@@ -456,7 +534,7 @@ static void aspetta_col_tempo(uint32_t ms) {
     pannello_tempo_aggiorna(VERDE);
 }
 
-static void trattini(int quanti) {
+void trattini(int quanti) {
     for (int i = 0; i < quanti; ++i) scrivi("─");
 }
 
@@ -603,7 +681,7 @@ static void ripeti_riga(const char *simbolo, int volte) {
     scrivi_riga("");
 }
 
-static void accesso_negato(void) {
+void accesso_negato(void) {
     for (int i = 0; i < 6; ++i) {
         scrivi_a(16, 33, T("** IDENTIFICATION NOT RECOGNIZED **", "** IDENTITA' NON RICONOSCIUTA **"));
         posiziona(0, 33);
@@ -671,7 +749,6 @@ static void lista_finale(void) {
 }
 
 static void mostra_partita(int globale, const char *nome_filmato) {
-    dimentica();
     if (globale) partita_in_corso(); else accesso_negato();
     cartello_breve("Wartxt02");
     filmato(nome_filmato);
@@ -707,14 +784,24 @@ static void capitolo_logon_finale(void) {
         if (!scacchi && comincia("Chess", "Scacc")) {
             scacchi = 1;
             mostra_partita(0, "War5");
+            if (!schermo_esteso()) dimentica();
         }
         if (!poker && comincia("Poker", "")) {
             poker = 1;
             mostra_partita(0, "War7");
+            if (!schermo_esteso()) dimentica();
         }
         if (!guerra && (comincia("Global", "Guerra Te|Guerra Gl") || finisce("War", ""))) {
             guerra = 1;
             mostra_partita(1, "War6");
+            dimentica();
+        }
+        /* Estesa: dopo la risposta dell'originale, il gioco si apre davvero. */
+        Extra gioco = gioco_nominato();
+        if (gioco != EXTRA_NESSUNO) {
+            extra_gioca(gioco);
+            pulisci();
+            dimentica();
         }
         if (e_uguale("List Games", "Lista Giochi|Elenco Giochi|Elenca Giochi")) lista_finale();
         if (chiede_il_tris()) break;
@@ -925,17 +1012,17 @@ static void capitolo_finale(void) {
     parla("", "Warend");
     svuota_tasti();
     attendi_tasto();
-    gioco_finito = 1;
+    fine_del_gioco();
 }
 
 /* ------------------------------------------------------------------------- */
 
-int classica_gioca(Capitolo capitolo, SDL_Renderer *disegno, TTF_Font *carattere,
-                   GameAudio *audio, int italiano) {
-    static void (*const capitoli[])(void) = {
-        capitolo_numeri, capitolo_logon, capitolo_saluto, capitolo_richiamata,
-        capitolo_mckittrick, capitolo_logon_finale, capitolo_tris, capitolo_finale
+int classica_gioca(Capitolo capitolo) {
+    static void (*const capitoli[CAPITOLI])(void) = {
+        capitolo_intro, capitolo_scansione, capitolo_numeri, capitolo_logon, capitolo_rete,
+        capitolo_saluto, capitolo_simulazione, capitolo_richiamata, capitolo_mckittrick,
+        capitolo_norad, capitolo_logon_finale, capitolo_tris, capitolo_finale
     };
     gioco_finito = 0;
-    return schermo_gioca(disegno, carattere, audio, italiano, capitoli[capitolo]) && !gioco_finito;
+    return schermo_gioca(capitoli[capitolo]) && !gioco_finito;
 }

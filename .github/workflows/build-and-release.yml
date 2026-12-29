@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-mixer-dev libx11-dev fonts-pc ffmpeg
+          sudo apt-get install -y build-essential pkg-config libsdl2-dev libsdl2-mixer-dev libx11-dev ffmpeg
 
       - name: Build Linux executable
         run: |
@@ -53,18 +53,16 @@ jobs:
             mingw-w64-x86_64-pkg-config
             mingw-w64-x86_64-SDL2
             mingw-w64-x86_64-SDL2_mixer
-            mingw-w64-x86_64-SDL2_ttf
 
       - name: Build Windows executable
         shell: msys2 {0}
         run: |
           x86_64-w64-mingw32-gcc -O2 -std=c11 \
-            $(pkg-config --cflags sdl2 SDL2_ttf SDL2_mixer) \
+            $(pkg-config --cflags sdl2 SDL2_mixer) \
             -o wargame.exe \
             rebuild/src/main.c rebuild/src/media.c \
-            rebuild/src/classica/schermo.c rebuild/src/classica/classica.c \
-            rebuild/src/extended/bank_hack.c rebuild/src/extended/panam_extended.c rebuild/src/extended/games_extended.c \
-            -lmingw32 -lSDL2main $(pkg-config --libs sdl2 SDL2_ttf SDL2_mixer) -lm
+            rebuild/src/classica/*.c rebuild/src/extended/*.c \
+            -lmingw32 -lSDL2main $(pkg-config --libs sdl2 SDL2_mixer) -lwinmm -lm
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
@@ -80,17 +78,16 @@ jobs:
 
       - name: Install Homebrew dependencies
         run: |
-          brew install sdl2 sdl2_ttf sdl2_mixer pkg-config
+          brew install sdl2 sdl2_mixer pkg-config
 
       - name: Build macOS executable
         run: |
           clang -O2 -std=c11 \
-            $(pkg-config --cflags sdl2 SDL2_ttf SDL2_mixer) \
+            $(pkg-config --cflags sdl2 SDL2_mixer) \
             -o wargame-macos \
             rebuild/src/main.c rebuild/src/media.c \
-            rebuild/src/classica/schermo.c rebuild/src/classica/classica.c \
-            rebuild/src/extended/bank_hack.c rebuild/src/extended/panam_extended.c rebuild/src/extended/games_extended.c \
-            $(pkg-config --libs sdl2 SDL2_ttf SDL2_mixer) -lm
+            rebuild/src/classica/*.c rebuild/src/extended/*.c \
+            $(pkg-config --libs sdl2 SDL2_mixer) -lm
           chmod +x ./wargame-macos
 
       - name: Upload macOS artifact
@@ -117,7 +114,7 @@ jobs:
           if [ -f artifacts/wargame-windows-x64/wargame.exe ]; then
             mkdir -p package-windows
             cp -r Gfx Gfx_it Snd Vid Wopr Wopr_it Readme.txt README.md LICENSE package-windows/
-            cp SDL2.dll SDL2_mixer.dll SDL2_ttf.dll iconv.dll libbz2-1.dll libfreetype-6.dll libgcc_s_seh-1.dll libglib-2.0-0.dll libharfbuzz-0.dll libintl-8.dll libpcre2-8-0.dll libpng16-16.dll libwinpthread-1.dll zlib1.dll package-windows/
+            cp SDL2.dll SDL2_mixer.dll libgcc_s_seh-1.dll libwinpthread-1.dll package-windows/
             cp artifacts/wargame-windows-x64/wargame.exe package-windows/
             cd package-windows && zip -r ../WarGames-Windows-x64.zip . && cd ..
           fi

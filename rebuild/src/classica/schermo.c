@@ -1,10 +1,12 @@
 #define _POSIX_C_SOURCE 200809L
 #include "schermo.h"
+#include "caratteri.h"
 
 #include <math.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -13,8 +15,9 @@ enum {
     CARTELLO_L = 505, CARTELLO_A = 40, CARTELLO_X = 147, CARTELLO_Y = 280,
     USCITA_X = 223, USCITA_Y = 275,
     PANNELLO_X = 88, PANNELLO_Y = 544, PANNELLO_L = 592,
-    BLOCCO_PIENO = 0x2588,
-    MAX_TASTI = 64, MAX_FORME = 256, MAX_RISPOSTA = 49
+    QUADRO_X = 16, FOTO_X = 200, FOTO_L = 400, FOTO_A = 300, CARTELLO_FOTO_Y = 340,
+    CARTELLO_BASSO_Y = 530, TITOLO_Y = 568, TITOLO_L = 1720, TITOLO_A = 32,
+    MAX_TASTI = 64, MAX_RISPOSTA = 49
 };
 
 char risposta[128];
@@ -24,27 +27,27 @@ static struct {
     SDL_Texture *vetro;      /* copia della tela mandata alla finestra */
     SDL_Surface *tela;       /* l'immagine 800x600 su cui si scrive */
     SDL_Renderer *pennello;  /* per tracciare linee sulla tela */
-    TTF_Font *carattere;
     GameAudio *audio;
-    int italiano;
+    MediaPlayer film;
+    int italiano, esteso;
     int ritoccata;
     int riga, colonna, prima, ultima;
     uint32_t colore;
     uint32_t tasti[MAX_TASTI];
     int numero_tasti;
     int freccia[2];
+    int frecce_in_coda;
     int domanda_aperta;
+    struct { SDL_Surface *tela; int riga, colonna, prima, ultima; uint32_t colore; } da_parte;
     jmp_buf uscita;
 } s;
-
-/* Forme delle lettere gia' disegnate: un bit per punto. */
-static struct { uint32_t codice; uint8_t punti[CELLA_A]; } forme[MAX_FORME];
-static int numero_forme;
 
 static struct { int acceso, secondo; uint32_t partenza; } tempo;
 static struct { int stato; long secondo; } lampeggio;
 
 int schermo_italiano(void) { return s.italiano; }
+int schermo_esteso(void) { return s.esteso; }
+void schermo_scegli(int italiano, int esteso) { s.italiano = italiano; s.esteso = esteso; }
 GameAudio *schermo_audio(void) { return s.audio; }
 SDL_Renderer *schermo_pennello(void) {
     SDL_SetRenderDrawColor(s.pennello, (Uint8)(s.colore >> 16), (Uint8)(s.colore >> 8), (Uint8)s.colore, 255);
@@ -155,10 +158,15 @@ static int raccogli(void) {
         if (e.type != SDL_KEYDOWN) continue;
         switch (e.key.keysym.sym) {
         case SDLK_ESCAPE: if (!e.key.repeat) esc = 1; break;
-        case SDLK_RETURN: case SDLK_KP_ENTER: aggiungi_tasto('\r'); break;
+        case SDLK_RETURN: case SDLK_KP_ENTER:
+            /* Nell'Estesa INVIO salta le attese: tenerlo premuto non vale. */
+            if (!s.esteso || !e.key.repeat) aggiungi_tasto('\r');
+            break;
         case SDLK_BACKSPACE: aggiungi_tasto('\b'); break;
-        case SDLK_UP: s.freccia[0] = 1; break;
-        case SDLK_DOWN: s.freccia[1] = 1; break;
+        case SDLK_UP: s.freccia[0] = 1; if (s.frecce_in_coda) aggiungi_tasto(TASTO_SU); break;
+        case SDLK_DOWN: s.freccia[1] = 1; if (s.frecce_in_coda) aggiungi_tasto(TASTO_GIU); break;
+        case SDLK_LEFT: if (s.frecce_in_coda) aggiungi_tasto(TASTO_SINISTRA); break;
+        case SDLK_RIGHT: if (s.frecce_in_coda) aggiungi_tasto(TASTO_DESTRA); break;
         default: break;
         }
     }
@@ -178,6 +186,16 @@ uint32_t prossimo_tasto(void) {
     uint32_t primo = s.tasti[0];
     memmove(s.tasti, s.tasti + 1, sizeof(s.tasti[0]) * (size_t)--s.numero_tasti);
     return primo;
+}
+
+void frecce_in_coda(int si) { s.frecce_in_coda = si; }
+
+int salta_richiesto(void) {
+    if (!s.esteso) return 0;
+    aggiorna();
+    for (int i = 0; i < s.numero_tasti; ++i)
+        if (s.tasti[i] == '\r') { s.numero_tasti = 0; return 1; }
+    return 0;
 }
 
 /* Vero se la freccia e' tenuta giu' o e' stata toccata dall'ultima volta. */
@@ -205,16 +223,19 @@ void pausa(uint32_t ms) { aspetta(ms, ms >= 100); }
 void pausa_fissa(uint32_t ms) { aspetta(ms, 0); }
 
 static double orologio(void) {
-    struct timespec ora;
-    clock_gettime(CLOCK_REALTIME, &ora);
-    return (double)(ora.tv_sec % 86400) + (double)ora.tv_nsec / 1e9;
+    struct timeval ora;
+    gettimeofday(&ora, NULL);
+    return (double)(ora.tv_sec % 86400) + (double)ora.tv_usec / 1e6;
 }
 
 /* L'originale arrotonda l'ora al secondo e poi conta: un'attesa di 4 secondi
    ne dura fra 3,5 e 4,5. */
 void pausa_secondi(int secondi) {
     double fine = nearbyint(orologio()) + secondi;
-    while (orologio() < fine && fine - orologio() < secondi + 2) aspetta(20, 0);
+    while (orologio() < fine && fine - orologio() < secondi + 2) {
+        if (salta_richiesto()) return;
+        aspetta(20, 0);
+    }
 }
 
 void attendi_voce(void) {
@@ -229,31 +250,9 @@ void attendi_tasto(void) { while (!prossimo_tasto()) aspetta(10, 0); }
 /* ---- Testo -------------------------------------------------------------- */
 
 static const uint8_t *forma(uint32_t codice) {
-    for (int i = 0; i < numero_forme; ++i)
-        if (forme[i].codice == codice) return forme[i].punti;
-    static uint8_t vuota[CELLA_A];
-    if (numero_forme == MAX_FORME) return vuota;
-    forme[numero_forme].codice = codice;
-    uint8_t *punti = forme[numero_forme++].punti;
-    memset(punti, codice == BLOCCO_PIENO ? 0xff : 0, CELLA_A);
-    if (codice == BLOCCO_PIENO || codice == ' ') return punti;
-    char testo[5] = {0};
-    if (codice < 0x80) testo[0] = (char)codice;
-    else if (codice < 0x800) {
-        testo[0] = (char)(0xc0 | codice >> 6);
-        testo[1] = (char)(0x80 | (codice & 0x3f));
-    } else {
-        testo[0] = (char)(0xe0 | codice >> 12);
-        testo[1] = (char)(0x80 | (codice >> 6 & 0x3f));
-        testo[2] = (char)(0x80 | (codice & 0x3f));
-    }
-    SDL_Surface *disegnata = TTF_RenderUTF8_Solid(s.carattere, testo, (SDL_Color){255, 255, 255, 255});
-    if (!disegnata) return punti;
-    for (int y = 0; y < CELLA_A && y < disegnata->h; ++y)
-        for (int x = 0; x < CELLA_L && x < disegnata->w; ++x)
-            if (((uint8_t *)disegnata->pixels)[y * disegnata->pitch + x]) punti[y] |= (uint8_t)(0x80 >> x);
-    SDL_FreeSurface(disegnata);
-    return punti;
+    for (size_t i = 0; i < sizeof(caratteri) / sizeof(caratteri[0]); ++i)
+        if (caratteri[i].codice == codice) return caratteri[i].punti;
+    return caratteri[0].punti; /* lo spazio */
 }
 
 /* Come l'originale, la cella cancella sempre quello che c'era sotto. */
@@ -486,36 +485,43 @@ void pannello_tempo_aggiorna(uint32_t rgb) {
 
 /* ---- Immagini e filmati ------------------------------------------------- */
 
-void cartello(const char *nome) {
-    SDL_Surface *immagine = carica(nome);
-    if (!immagine) return;
-    SDL_Rect dove = {CARTELLO_X, CARTELLO_Y, 0, 0};
-    SDL_Rect parte = {0, 0, CARTELLO_L, CARTELLO_A};
-    SDL_BlitSurface(immagine, &parte, s.tela, &dove);
-    SDL_FreeSurface(immagine);
+static void incolla(const SDL_Surface *immagine, int x, int y, int larga, int alta) {
+    SDL_Rect dove = {x, y, larga, alta}, parte = {0, 0, larga, alta};
+    if (immagine) SDL_BlitSurface((SDL_Surface *)immagine, &parte, s.tela, &dove);
+    else SDL_FillRect(s.tela, &dove, 0xff000000u);
     s.ritoccata = 1;
 }
 
-void cartello_via(void) {
-    SDL_Rect dove = {CARTELLO_X, CARTELLO_Y, CARTELLO_L, CARTELLO_A};
-    SDL_FillRect(s.tela, &dove, 0xff000000u);
-    s.ritoccata = 1;
+static void mostra_cartello(const char *nome, int y) {
+    SDL_Surface *immagine = nome ? carica(nome) : NULL;
+    incolla(immagine, CARTELLO_X, y, CARTELLO_L, CARTELLO_A);
+    if (immagine) SDL_FreeSurface(immagine);
 }
 
+void cartello(const char *nome) { mostra_cartello(nome, CARTELLO_Y); }
+void cartello_basso(const char *nome) { mostra_cartello(nome, CARTELLO_BASSO_Y); }
+void cartello_via(void) { mostra_cartello(NULL, CARTELLO_Y); }
 void cartello_breve(const char *nome) { cartello(nome); pausa_fissa(1250); pulisci(); }
 void cartello_fermo(const char *nome) { cartello(nome); pausa_secondi(4); pulisci(); }
 
+void quadro(const char *nome) {
+    SDL_Surface *immagine = carica(nome);
+    incolla(immagine, QUADRO_X, 0, 768, 576);
+    if (immagine) SDL_FreeSurface(immagine);
+}
+
 /* Un passo di dissolvenza: avvicina la tela all'immagine (NULL = nero). */
-static void dissolvi(const SDL_Surface *immagine, int forza) {
-    for (int y = 0; y < CARTELLO_A; ++y) {
-        uint32_t *tela = (uint32_t *)((uint8_t *)s.tela->pixels + (CARTELLO_Y + y) * s.tela->pitch) + CARTELLO_X;
+static void dissolvi(const SDL_Surface *immagine, SDL_Rect dove, int forza) {
+    for (int y = 0; y < dove.h; ++y) {
+        uint32_t *tela = (uint32_t *)((uint8_t *)s.tela->pixels + (dove.y + y) * s.tela->pitch) + dove.x;
         const uint32_t *nuovi = immagine && y < immagine->h
             ? (const uint32_t *)((const uint8_t *)immagine->pixels + y * immagine->pitch) : NULL;
-        for (int x = 0; x < CARTELLO_L; ++x) {
+        for (int x = 0; x < dove.w; ++x) {
             uint32_t arrivo = nuovi && x < immagine->w ? nuovi[x] : 0u, misto = 0xff000000u;
             for (int spostamento = 0; spostamento < 24; spostamento += 8) {
                 int da = (int)(tela[x] >> spostamento & 255), a = (int)(arrivo >> spostamento & 255);
-                int nuovo = da + (int)floor((a - da) * (forza + 1) / 256.0);
+                /* Lo scorrimento a destra arrotonda in giu', anche sotto lo zero. */
+                int nuovo = da + (((a - da) * (forza + 1)) >> 8);
                 misto |= (uint32_t)nuovo << spostamento;
             }
             tela[x] = misto;
@@ -524,64 +530,178 @@ static void dissolvi(const SDL_Surface *immagine, int forza) {
     s.ritoccata = 1;
 }
 
+enum { FORZA_PRIMA = 11, FORZA_ULTIMA = 40 };
+
 void cartello_sfumato(const char *nome, int secondi) {
+    const SDL_Rect dove = {CARTELLO_X, CARTELLO_Y, CARTELLO_L, CARTELLO_A};
     SDL_Surface *immagine = carica(nome);
-    for (int forza = 11; forza <= 40; ++forza) { dissolvi(immagine, forza); pausa(40); }
+    for (int f = FORZA_PRIMA; f <= FORZA_ULTIMA; ++f) { dissolvi(immagine, dove, f); pausa(40); }
     pausa_secondi(secondi);
-    for (int forza = 11; forza <= 40; ++forza) { dissolvi(NULL, forza); pausa(40); }
+    for (int f = FORZA_PRIMA; f <= FORZA_ULTIMA; ++f) { dissolvi(NULL, dove, f); pausa(40); }
     if (immagine) SDL_FreeSurface(immagine);
 }
 
-/* Gioca un filmato fino in fondo. ESC chiede se uscire, come altrove. */
+void foto_sfumata(const char *nome_foto, const char *nome_cartello, int secondi) {
+    const SDL_Rect sopra = {FOTO_X, 0, FOTO_L, FOTO_A};
+    const SDL_Rect sotto = {CARTELLO_X, CARTELLO_FOTO_Y, CARTELLO_L, CARTELLO_A};
+    SDL_Surface *foto = carica(nome_foto), *scritta_sotto = carica(nome_cartello);
+    for (int andata = 1; andata >= 0; --andata) {
+        for (int f = FORZA_PRIMA; f <= FORZA_ULTIMA; ++f) {
+            dissolvi(andata ? foto : NULL, sopra, f);
+            dissolvi(andata ? scritta_sotto : NULL, sotto, f);
+            pausa(40);
+        }
+        if (andata) pausa_secondi(secondi);
+    }
+    if (foto) SDL_FreeSurface(foto);
+    if (scritta_sotto) SDL_FreeSurface(scritta_sotto);
+}
+
+void quadro_sfumato(const char *nome) {
+    const SDL_Rect dove = {QUADRO_X, 0, 768, 567};
+    SDL_Surface *immagine = nome ? carica(nome) : NULL;
+    for (int f = FORZA_PRIMA; f <= FORZA_ULTIMA; ++f) { dissolvi(immagine, dove, f); pausa(40); }
+    if (immagine) SDL_FreeSurface(immagine);
+}
+
+/* La scritta si mescola con lo sfondo (o esclusivo), come nell'originale. */
+static void mescola(const SDL_Surface *immagine, int x, int y) {
+    for (int dy = 0; dy < immagine->h; ++dy) {
+        uint32_t *tela = (uint32_t *)((uint8_t *)s.tela->pixels + (y + dy) * s.tela->pitch) + x;
+        const uint32_t *nuovi = (const uint32_t *)((const uint8_t *)immagine->pixels + dy * immagine->pitch);
+        for (int dx = 0; dx < immagine->w; ++dx) tela[dx] = (tela[dx] ^ nuovi[dx]) | 0xff000000u;
+    }
+    s.ritoccata = 1;
+}
+
+void avviso_lampeggiante(const char *nome, int volte) {
+    SDL_Surface *avviso = carica(nome);
+    while (volte-- > 0) {
+        if (avviso) mescola(avviso, 65, 500);
+        pausa(150);
+        incolla(NULL, 65, 500, 670, 58);
+        pausa(150);
+    }
+    if (avviso) SDL_FreeSurface(avviso);
+}
+
+/* La scritta della presentazione passa da destra a sinistra in tre pezzi,
+   due punti per volta. */
+void titolo_scorrevole(const char *nome) {
+    static const struct { int da, a, corsa; } pezzi[] = {
+        {0, 475, 1276}, {475, 1455, 1780}, {1455, TITOLO_L, 534}
+    };
+    SDL_Surface *titolo = carica(nome);
+    uint32_t prossimo = SDL_GetTicks();
+    for (int i = 0; titolo && i < 3; ++i) {
+        for (int fatta = 2; fatta <= pezzi[i].corsa; fatta += 2) {
+            int larga = pezzi[i].a - pezzi[i].da + 1;
+            if (pezzi[i].da + larga > TITOLO_L) larga = TITOLO_L - pezzi[i].da;
+            SDL_Rect parte = {pezzi[i].da, 0, larga, TITOLO_A};
+            SDL_Rect dove = {LARGHEZZA - fatta, TITOLO_Y, larga, TITOLO_A};
+            SDL_BlitSurface(titolo, &parte, s.tela, &dove);
+            s.ritoccata = 1;
+            if (salta_richiesto()) { SDL_FreeSurface(titolo); return; }
+            /* Si conta dall'inizio, cosi' i ritardi non si sommano. */
+            prossimo += 10;
+            int32_t resta = (int32_t)(prossimo - SDL_GetTicks());
+            if (resta < -200) prossimo = SDL_GetTicks();
+            aspetta(resta > 0 ? (uint32_t)resta : 0u, 0);
+        }
+    }
+    if (titolo) SDL_FreeSurface(titolo);
+}
+
+/* Gioca un filmato fino in fondo. ESC lo ferma e chiede se uscire. */
 void filmato(const char *nome) {
-    MediaPlayer lettore;
     media_stop_voice(s.audio);
-    if (media_video_start(&lettore, s.disegno, nome)) {
-        while (!media_video_update(&lettore)) {
+    if (media_video_start(&s.film, s.disegno, nome)) {
+        while (!media_video_update(&s.film)) {
             if (raccogli()) {
-                /* La domanda puo' chiudere il gioco: prima si ferma il filmato. */
-                media_video_stop(&lettore);
-                pulisci();
+                media_video_pause(&s.film, 1);
                 chiedi_uscita();
-                break;
+                media_video_pause(&s.film, 0);
             }
-            media_video_draw(&lettore, s.disegno);
+            if (salta_richiesto()) break;
+            media_video_draw(&s.film, s.disegno);
             SDL_Delay(2);
         }
+        media_video_stop(&s.film);
     }
     pulisci();
 }
 
+/* ---- Per i giochi dell'Estesa ------------------------------------------- */
+
+/* Qui sotto le lettere si vede quello che c'era: servono righe fitte. */
+void scritta(int x, int y, const char *testo, uint32_t rgb) {
+    for (; *testo && x + CELLA_L <= LARGHEZZA; x += CELLA_L) {
+        const uint8_t *punti = forma(lettera(&testo));
+        for (int dy = 0; dy < CELLA_A; ++dy) {
+            if (y + dy < 0 || y + dy >= ALTEZZA || x < 0) continue;
+            uint32_t *linea = (uint32_t *)((uint8_t *)s.tela->pixels + (y + dy) * s.tela->pitch) + x;
+            for (int dx = 0; dx < CELLA_L; ++dx)
+                if (punti[dy] & (0x80 >> dx)) linea[dx] = 0xff000000u | rgb;
+        }
+    }
+    s.ritoccata = 1;
+}
+
+void quadratino(int x, int y, uint32_t rgb) {
+    SDL_Rect dove = {x, y, CELLA_L, CELLA_A};
+    SDL_FillRect(s.tela, &dove, 0xff000000u | rgb);
+    s.ritoccata = 1;
+}
+
+void schermo_metti_da_parte(void) {
+    if (s.da_parte.tela) SDL_FreeSurface(s.da_parte.tela);
+    s.da_parte.tela = SDL_ConvertSurface(s.tela, s.tela->format, 0);
+    s.da_parte.riga = s.riga; s.da_parte.colonna = s.colonna;
+    s.da_parte.prima = s.prima; s.da_parte.ultima = s.ultima;
+    s.da_parte.colore = s.colore;
+}
+
+void schermo_riprendi(void) {
+    if (!s.da_parte.tela) return;
+    SDL_SetSurfaceBlendMode(s.da_parte.tela, SDL_BLENDMODE_NONE);
+    SDL_BlitSurface(s.da_parte.tela, NULL, s.tela, NULL);
+    SDL_FreeSurface(s.da_parte.tela);
+    s.da_parte.tela = NULL;
+    s.riga = s.da_parte.riga; s.colonna = s.da_parte.colonna;
+    s.prima = s.da_parte.prima; s.ultima = s.da_parte.ultima;
+    s.colore = s.da_parte.colore;
+    s.numero_tasti = 0;
+    s.ritoccata = 1;
+}
+
 /* ---- Apertura e chiusura ------------------------------------------------ */
 
-int schermo_gioca(SDL_Renderer *disegno, TTF_Font *carattere, GameAudio *audio,
-                  int italiano, void (*capitolo)(void)) {
-    if (!s.tela) {
-        s.disegno = disegno;
-        s.carattere = carattere;
-        s.tela = SDL_CreateRGBSurfaceWithFormat(0, LARGHEZZA, ALTEZZA, 32, SDL_PIXELFORMAT_ARGB8888);
-        s.vetro = SDL_CreateTexture(disegno, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
-                                    LARGHEZZA, ALTEZZA);
-        if (s.tela) s.pennello = SDL_CreateSoftwareRenderer(s.tela);
-        if (!s.tela || !s.vetro || !s.pennello) {
-            fprintf(stderr, "Schermo della Classica non disponibile: %s\n", SDL_GetError());
-            return 0;
-        }
-        s.prima = 1; s.ultima = RIGHE;
-        s.colore = AZZURRO;
-        pulisci();
-    }
+int schermo_apri(SDL_Renderer *disegno, GameAudio *audio) {
+    s.disegno = disegno;
     s.audio = audio;
-    s.italiano = italiano;
-    s.numero_tasti = 0;
-    s.freccia[0] = s.freccia[1] = 0;
-    s.ritoccata = 1;
-    if (setjmp(s.uscita)) return 0;
+    s.tela = SDL_CreateRGBSurfaceWithFormat(0, LARGHEZZA, ALTEZZA, 32, SDL_PIXELFORMAT_ARGB8888);
+    s.vetro = SDL_CreateTexture(disegno, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                LARGHEZZA, ALTEZZA);
+    if (s.tela) s.pennello = SDL_CreateSoftwareRenderer(s.tela);
+    if (!s.tela || !s.vetro || !s.pennello) return 0;
+    SDL_SetSurfaceBlendMode(s.tela, SDL_BLENDMODE_NONE);
+    s.prima = 1; s.ultima = RIGHE;
+    s.colore = AZZURRO;
+    pulisci();
+    return 1;
+}
+
+int schermo_gioca(void (*capitolo)(void)) {
+    if (setjmp(s.uscita)) {
+        media_video_stop(&s.film);
+        return 0;
+    }
     capitolo();
     return 1;
 }
 
 void schermo_chiudi(void) {
+    if (s.da_parte.tela) SDL_FreeSurface(s.da_parte.tela);
     if (s.pennello) SDL_DestroyRenderer(s.pennello);
     if (s.vetro) SDL_DestroyTexture(s.vetro);
     if (s.tela) SDL_FreeSurface(s.tela);

@@ -251,7 +251,7 @@ void ext_chess_submit(App *a, const char *input) {
     if (strcmp(cmd, "exit") == 0 || strcmp(cmd, "esci") == 0 ||
         strcmp(cmd, "quit") == 0 || strcmp(cmd, "resign") == 0 ||
         strcmp(cmd, "arrenditi") == 0) {
-        app_start_stage(a, STAGE_LIST_GAMES, "");
+        app_leave(a);
         return;
     }
 
@@ -369,7 +369,7 @@ void ext_chess_render(App *a) {
 
 static char m_grid[MAZE_H][MAZE_W + 1] = {
     "###########################",
-    "#@  #       #       #     #",
+    "#   #       #       #     #",
     "# # ### # # ### ### # ### #",
     "# #   # # #     # #   #   #",
     "# ### # ### ### # ##### ###",
@@ -399,7 +399,7 @@ void ext_maze_init(App *a) {
 void ext_maze_key(App *a, SDL_Keycode key) {
     if (m_won) {
         if (key == SDLK_RETURN || key == SDLK_SPACE || key == SDLK_ESCAPE) {
-            app_start_stage(a, STAGE_LIST_GAMES, "");
+            app_leave(a);
         }
         return;
     }
@@ -410,7 +410,7 @@ void ext_maze_key(App *a, SDL_Keycode key) {
     else if (key == SDLK_LEFT || key == SDLK_a) dx = -1;
     else if (key == SDLK_RIGHT || key == SDLK_d) dx = 1;
     else if (key == SDLK_ESCAPE) {
-        app_start_stage(a, STAGE_LIST_GAMES, "");
+        app_leave(a);
         return;
     }
 
@@ -421,7 +421,7 @@ void ext_maze_key(App *a, SDL_Keycode key) {
             m_player_x = nx;
             m_player_y = ny;
             m_moves_count++;
-            app_play_sound(a, "Warcursor");
+            app_play_sound(a, "Warcords");
             if (m_grid[ny][nx] == 'E') {
                 m_won = 1;
                 app_play_sound(a, "Warxor0");
@@ -439,11 +439,11 @@ void ext_maze_submit(App *a, const char *input) {
     cmd[len] = '\0';
 
     if (strcmp(cmd, "exit") == 0 || strcmp(cmd, "esci") == 0 || strcmp(cmd, "quit") == 0) {
-        app_start_stage(a, STAGE_LIST_GAMES, "");
+        app_leave(a);
         return;
     }
     if (m_won) {
-        app_start_stage(a, STAGE_LIST_GAMES, "");
+        app_leave(a);
         return;
     }
 
@@ -589,7 +589,7 @@ void ext_cards_submit(App *a, const char *input) {
     cmd[len] = '\0';
 
     if (strcmp(cmd, "exit") == 0 || strcmp(cmd, "esci") == 0 || strcmp(cmd, "quit") == 0) {
-        app_start_stage(a, STAGE_LIST_GAMES, "");
+        app_leave(a);
         return;
     }
 
@@ -603,7 +603,7 @@ void ext_cards_submit(App *a, const char *input) {
         if (strcmp(cmd, "h") == 0 || strcmp(cmd, "hit") == 0 || strcmp(cmd, "carta") == 0 || strcmp(cmd, "c") == 0) {
             if (cd_player_count < 5) {
                 cd_player_hand[cd_player_count++] = get_random_card();
-                app_play_sound(a, "Warcursor");
+                app_play_sound(a, "Warcords");
                 int val = blackjack_eval(cd_player_hand, cd_player_count);
                 if (val > 21) {
                     cd_chips -= 50;

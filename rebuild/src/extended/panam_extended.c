@@ -136,7 +136,7 @@ void ext_panam_submit(App *a, const char *input) {
             ext_panam_init(a);
         } else {
             /* Return to dial numbers */
-            app_start_stage(a, 6 /* DIAL_NUMBERS */, "");
+            app_leave(a);
         }
         break;
     }
@@ -164,7 +164,8 @@ void ext_panam_render(App *a) {
         y += 20;
         app_draw_text(a, "1. SEATTLE / TACOMA INTL (SEA)       4. SAN FRANCISCO INTL (SFO)", 32, y, cyan); y += 18;
         app_draw_text(a, "2. NEW YORK / JFK INTL (JFK)         5. ROMA / FIUMICINO (FCO)", 32, y, cyan); y += 18;
-        app_draw_text(a, "3. CHICAGO / O'HARE (ORD)            [O DIGITA QUALSIASI ALTRA CITTA']", 32, y, cyan); y += 30;
+        app_draw_text(a, is_it ? "3. CHICAGO / O'HARE (ORD)            [O DIGITA QUALSIASI ALTRA CITTA']" :
+                                 "3. CHICAGO / O'HARE (ORD)            [OR TYPE ANY OTHER CITY]", 32, y, cyan); y += 30;
 
         app_draw_text(a, is_it ? "LUOGO DI PARTENZA [Invio = Chicago]: " :
                                  "PLACE OF DEPARTURE [Enter = Chicago]: ", 16, y, white);
@@ -183,7 +184,8 @@ void ext_panam_render(App *a) {
         y += 20;
         app_draw_text(a, "1. PARIS / CHARLES DE GAULLE (CDG)   4. HONOLULU INTL (HNL)", 32, y, cyan); y += 18;
         app_draw_text(a, "2. LONDON / HEATHROW (LHR)           5. ROMA / FIUMICINO (FCO)", 32, y, cyan); y += 18;
-        app_draw_text(a, "3. TOKYO / HANEDA (HND)              [O DIGITA QUALSIASI ALTRA CITTA']", 32, y, cyan); y += 30;
+        app_draw_text(a, is_it ? "3. TOKYO / HANEDA (HND)              [O DIGITA QUALSIASI ALTRA CITTA']" :
+                                 "3. TOKYO / HANEDA (HND)              [OR TYPE ANY OTHER CITY]", 32, y, cyan); y += 30;
 
         app_draw_text(a, is_it ? "DESTINAZIONE [Invio = Parigi]: " :
                                  "DESTINATION [Enter = Paris]: ", 16, y, white);

@@ -8,6 +8,12 @@ Tutto avviene su schermi virtuali e su un'uscita audio finta: non si vede e non
 si sente niente. "prova" non ha bisogno di Wine ne' di Wargames.exe: usa le foto
 salvate in rebuild/riferimenti. Le scene stanno in rebuild/scene_classica.json.
 
+"prova --estesa" rigioca le scene con la versione Estesa: nella storia deve
+essere identica alla Classica, quindi i riferimenti sono gli stessi.
+
+Un passo "foto" confronta una schermata ferma; un passo "segui" registra per un
+certo tempo tutto quello che passa sullo schermo e confronta ordine e durate.
+
 Lo schermo si fotografa quando e' fermo, non dopo un tempo fisso: cosi' piccole
 differenze di velocita' non falsano il confronto delle immagini.
 """
@@ -22,8 +28,11 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +55,7 @@ CAPITOLI = {
     "finale": 0x412469,
 }
 FILMATO = 0x411800
+PULISCI = 0x425350
 COLORE_INIZIALE = (0x410E70, 0x410F00)
 
 avviati: list[subprocess.Popen] = []
@@ -112,6 +122,7 @@ class Partita:
         self.scena, self.schermo, self.processo = scena, schermo, processo
         self.ambiente = ambiente
         self.foto = {}
+        self.film = {}
         self.ultima = np.zeros((600, 800, 3), np.uint8)  # si parte dal nero
 
     def xdotool(self, *argomenti):
@@ -136,6 +147,29 @@ class Partita:
 
     def guarda(self):
         return copri(self.schermo.foto(), self.scena.get("maschere", []))
+
+    def segui(self, passo):
+        """Le immagini passate sullo schermo: [impronta, inizio, durata] in millesimi."""
+        minimo, fine = passo.get("minimo", 90), time.time() + passo["segui"]
+        maschere = self.scena.get("maschere", []) + passo.get("maschere", [])
+        inizio = time.time()
+        fila, prima, da, immagine = [], None, 0, None
+        if "premi" in passo:  # mentre si registra, per non perdere l'inizio
+            threading.Thread(target=self.tasto, args=[passo["premi"]]).start()
+        while True:
+            foto = copri(self.schermo.foto(), maschere)
+            impronta, ora = zlib.crc32(foto), int((time.time() - inizio) * 1000)
+            finito = time.time() > fine
+            if impronta != prima or finito:
+                if prima is not None and ora - da >= minimo:
+                    fila.append([prima, da, ora - da])
+                    self.foto[f"{passo['nome']}-{len(fila):03}"] = immagine
+                prima, da, immagine = impronta, ora, foto
+            if finito:
+                break
+            time.sleep(0.008)
+        self.film[passo["nome"]] = fila
+        self.ultima = self.guarda()
 
     def aspetta_fermo(self, quanto, massimo):
         limite = time.time() + massimo
@@ -163,6 +197,8 @@ class Partita:
             if "tasto" in passo:
                 self.ultima = self.guarda()
                 self.tasto(passo["tasto"])
+            if "segui" in passo:
+                self.segui(passo)
             if "foto" in passo:
                 # Prima deve cambiare qualcosa, poi lo schermo deve fermarsi.
                 limite = time.time() + passo.get("entro", 45)
@@ -174,12 +210,13 @@ class Partita:
                 self.foto[passo["foto"]] = self.ultima
 
 
-def prepara_cartella(cartella):
+def prepara_cartella(cartella, profilo):
     for nome in DATI:
         if (GIOCO / nome).exists():
             (cartella / nome).symlink_to(GIOCO / nome)
     # Un profilo valido: salta presentazione e scansione, come dopo la prima volta.
-    (cartella / "Wargames.cfg").write_text(f'"nfsctwd","{time.strftime("%m-%d-%Y")}"\r\n')
+    if profilo:
+        (cartella / "Wargames.cfg").write_text(f'"nfsctwd","{time.strftime("%m-%d-%Y")}"\r\n')
 
 
 def prepara_originale(scena, destinazione):
@@ -200,7 +237,10 @@ def prepara_originale(scena, destinazione):
             break
         dati[posto(chiamata):posto(chiamata) + 5] = b"\x90" * 5
     # Wine non sa mostrare questi filmati: si saltano da tutte e due le parti.
-    dati[posto(FILMATO):posto(FILMATO) + 3] = b"\xC2\x04\x00"
+    # Resta solo la pulizia dello schermo che l'originale fa alla fine.
+    salto = struct.pack("<i", PULISCI - (FILMATO + 10))
+    corpo = b"\x68\x00\x00\xFF\xFF\xE8" + salto + b"\xC2\x04\x00"
+    dati[posto(FILMATO):posto(FILMATO) + len(corpo)] = corpo
     if scena.get("verde"):
         # Nella partita intera qui si arriva gia' in verde, impostato al NORAD.
         inizio, fine = map(posto, COLORE_INIZIALE)
@@ -232,13 +272,13 @@ def ambiente_muto(display, **altro):
     return ambiente
 
 
-def gioca_scena(scena, originale):
+def gioca_scena(scena, originale, estesa=False):
     with tempfile.TemporaryDirectory(prefix="wargame-") as temporanea:
         cartella = Path(temporanea)
         (cartella / "video").mkdir()
         gioco = cartella / "gioco"
         gioco.mkdir()
-        prepara_cartella(gioco)
+        prepara_cartella(gioco, scena.get("profilo", True))
         schermo = Schermo(cartella / "video")
         ambiente = ambiente_muto(schermo.nome)
         processo = None
@@ -250,28 +290,67 @@ def gioca_scena(scena, originale):
                 prepara_originale(scena, gioco / "Prova.exe")
                 processo = avvia(["wine", "Prova.exe"], cwd=gioco, env=ambiente)
             else:
-                finto = cartella / "programmi"
-                finto.mkdir()
-                (finto / "ffmpeg").write_text("#!/bin/sh\nexit 1\n")
-                (finto / "ffmpeg").chmod(0o755)
-                ambiente.update(PATH=f"{finto}:{ambiente['PATH']}", WARGAME_WINDOWED="1",
-                                WARGAME_LANG=scena.get("lingua", "en"),
+                if not scena.get("filmati"):
+                    finto = cartella / "programmi"
+                    finto.mkdir()
+                    (finto / "ffmpeg").write_text("#!/bin/sh\nexit 1\n")
+                    (finto / "ffmpeg").chmod(0o755)
+                    ambiente["PATH"] = f"{finto}:{ambiente['PATH']}"
+                ambiente.update(WARGAME_WINDOWED="1", WARGAME_LANG=scena.get("lingua", "en"),
+                                WARGAME_EXTENDED="1" if estesa or scena.get("solo_estesa") else "0",
                                 WARGAME_COMPARE_START=scena["c"])
                 processo = avvia([str(REBUILD / "wargame-c")], cwd=gioco, env=ambiente)
             partita = Partita(scena, schermo, ambiente, processo)
             errore = None
             try:
                 partita.gioca()
+                if scena.get("si_chiude"):
+                    try:
+                        if processo.wait(8) != 0:
+                            errore = f"il gioco e' uscito con codice {processo.returncode}"
+                    except subprocess.TimeoutExpired:
+                        errore = "il gioco doveva chiudersi da solo"
             except RuntimeError as problema:
                 errore = str(problema)
                 partita.foto["_errore"] = schermo.foto()
-            return partita.foto, errore
+            return partita, errore
         finally:
             if originale:
                 subprocess.run([trova_wineserver(), "-k"], env=ambiente, stderr=subprocess.DEVNULL)
             if processo:
                 ferma(processo)
             ferma(schermo.processo)
+
+
+def senza_originale(scena):
+    return scena.get("lingua") == "it" or scena.get("solo_estesa") or scena.get("lunga")
+
+
+def fermi(scena):
+    return {p["foto"] for p in scena["passi"] if "foto" in p}
+
+
+def confronta_film(atteso, visto):
+    """Le differenze fra due registrazioni, come frasi. Lista vuota = uguali."""
+    problemi = []
+    a, b = [x[0] for x in atteso], [x[0] for x in visto]
+    for cosa, a1, a2, b1, b2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if cosa != "equal":
+            # Un'immagine rimasta poco puo' sfuggire o entrare per un soffio.
+            # In fondo si puo' vedere un pezzetto in piu' o in meno: chi e' piu'
+            # lento dell'uno per cento, a fine registrazione, e' rimasto indietro.
+            coda = sum(x[2] for x in atteso[a1:a2]), sum(x[2] for x in visto[b1:b2])
+            if (a2, b2) == (len(a), len(b)) and max(coda) <= atteso[-1][1] * 0.015:
+                continue
+            if max([x[2] for x in atteso[a1:a2] + visto[b1:b2]], default=0) < 130:
+                continue
+            problemi.append(f"originale {a1 + 1}-{a2} ({[x[2] for x in atteso[a1:a2]][:6]} ms), "
+                            f"porting {b1 + 1}-{b2} ({[x[2] for x in visto[b1:b2]][:6]} ms)")
+            continue
+        for x, y in zip(atteso[a1:a2][:-1], visto[b1:b2][:-1]):
+            if abs(x[2] - y[2]) > max(120, x[2] * 0.1) + 1000 * (x[2] > 900):
+                problemi.append(f"durata: originale {x[2]} ms, porting {y[2]} ms (immagine {y[1]} ms)")
+    return problemi
 
 
 def salva(foto, cartella):
@@ -288,9 +367,15 @@ def cattura(scene, insieme):
     falliti = 0
 
     def una(scena):
-        foto, errore = gioca_scena(scena, True)
+        partita, errore = gioca_scena(scena, True)
+        foto = partita.foto
         if errore is None:
-            salva(foto, RIFERIMENTI / scena["nome"])
+            # Dei passaggi seguiti si tengono solo le impronte: le immagini
+            # sarebbero troppe. Restano in evidence per chi deve guardarle.
+            salva({n: f for n, f in foto.items() if n in fermi(scena)}, RIFERIMENTI / scena["nome"])
+            salva({n: f for n, f in foto.items() if n not in fermi(scena)}, ESITI.parent / "originale" / scena["nome"])
+            for nome, fila in partita.film.items():
+                (RIFERIMENTI / scena["nome"] / f"{nome}.json").write_text(json.dumps(fila))
         else:
             salva(foto, ESITI / f"cattura-{scena['nome']}")
         return scena["nome"], len(foto), errore
@@ -302,18 +387,27 @@ def cattura(scene, insieme):
     return falliti
 
 
-def prova(scene, insieme):
+def prova(scene, insieme, estesa=False):
     falliti = totale = 0
     with ThreadPoolExecutor(insieme) as squadra:
-        for scena, (foto, errore) in zip(scene, squadra.map(lambda s: gioca_scena(s, False), scene)):
-            nome = scena["nome"]
+        for scena, (partita, errore) in zip(scene, squadra.map(lambda s: gioca_scena(s, False, estesa), scene)):
+            nome, foto = scena["nome"], partita.foto
             salva(foto, ESITI / nome)
             if errore:
                 print(f"ERRORE {nome}: {errore}", flush=True)
                 falliti += 1
-            if scena.get("lingua") == "it":
-                print(f"{'':7}{nome:22}{len(foto)} foto da guardare (nessun originale italiano)")
+            if senza_originale(scena):
+                print(f"{'':7}{nome:22}{len(foto)} foto da guardare (nessun originale)", flush=True)
                 continue
+            for titolo, fila in partita.film.items():
+                totale += 1
+                riferimento = RIFERIMENTI / nome / f"{titolo}.json"
+                problemi = confronta_film(json.loads(riferimento.read_text()), fila) \
+                    if riferimento.exists() else ["riferimento da catturare"]
+                print(f"{'DIVERSO' if problemi else 'uguale'}{nome + '/' + titolo:>40}  ({len(fila)} immagini)", flush=True)
+                for problema in problemi[:12]:
+                    print(f"          {problema}")
+                falliti += bool(problemi)
             for passo in scena["passi"]:
                 titolo = passo.get("foto")
                 if titolo not in foto:
@@ -345,6 +439,7 @@ def main():
     lettore.add_argument("azione", choices=("cattura", "prova"))
     lettore.add_argument("scene", nargs="*")
     lettore.add_argument("--insieme", type=int, default=16, help="quante scene per volta")
+    lettore.add_argument("--estesa", action="store_true", help="prova la versione Estesa")
     scelte = lettore.parse_args()
     scene = json.loads((REBUILD / "scene_classica.json").read_text())
     if scelte.scene:
@@ -352,14 +447,22 @@ def main():
         if ignote:
             sys.exit(f"Scene sconosciute: {', '.join(sorted(ignote))}")
         scene = [s for s in scene if s["nome"] in scelte.scene]
-    elif scelte.azione == "cattura":
-        scene = [s for s in scene if s.get("lingua", "en") == "en"]
+    else:  # le partite intere durano parecchi minuti: solo chiamandole per nome
+        scene = [s for s in scene if not s.get("lunga")]
+    if scelte.azione == "cattura":
+        scene = [s for s in scene if not senza_originale(s)]
+    if scelte.estesa:
+        # Dove si apre un gioco in piu' le due versioni si separano apposta.
+        scene = [{**s, "passi": [p for p in s["passi"] if not p.get("solo_classica")]}
+                 for s in scene if s.get("estesa", True)]
     modulo = subprocess.run(["pactl", "load-module", "module-null-sink", f"sink_name={USCITA_MUTA}"],
                             capture_output=True, text=True).stdout.strip()
     if scelte.azione == "cattura" and not modulo:
         sys.exit("Non riesco a creare l'uscita audio muta: mi fermo per non far rumore")
     try:
-        return (cattura if scelte.azione == "cattura" else prova)(scene, scelte.insieme)
+        if scelte.azione == "cattura":
+            return cattura(scene, scelte.insieme)
+        return prova(scene, scelte.insieme, scelte.estesa)
     finally:
         for processo in avviati:
             ferma(processo)

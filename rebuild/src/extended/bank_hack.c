@@ -112,7 +112,7 @@ void ext_bank_submit(App *a, const char *input) {
 
     if (b_state == BANK_DISCONNECTED) {
         /* Any key exits back to carrier select */
-        app_start_stage(a, 6 /* DIAL_NUMBERS */, "");
+        app_leave(a);
         return;
     }
 

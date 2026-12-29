@@ -38,6 +38,7 @@ void media_audio_close(GameAudio *audio);
 void media_set_language(GameAudio *audio, int lang);
 void media_voice(GameAudio *audio, const char *asset_name);
 void media_stop_voice(GameAudio *audio);
+uint32_t media_voice_length(const char *asset_name); /* in millesimi */
 int media_voice_active(const GameAudio *audio);
 void media_type_key(GameAudio *audio);
 void media_typewriter_start(GameAudio *audio);
@@ -55,6 +56,7 @@ void media_pause_all(GameAudio *audio, int fermo);
 int media_video_start(MediaPlayer *player, SDL_Renderer *renderer, const char *asset_name);
 /* Poll both decoder pipes. Returns nonzero when playback has ended or failed. */
 int media_video_update(MediaPlayer *player);
+void media_video_pause(MediaPlayer *player, int fermo);
 void media_video_draw(MediaPlayer *player, SDL_Renderer *renderer);
 void media_video_stop(MediaPlayer *player);
 int media_video_active(const MediaPlayer *player);

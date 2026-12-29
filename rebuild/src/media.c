@@ -8,6 +8,9 @@
 #include <string.h>
 
 #ifdef _WIN32
+#include <windows.h>
+#include <mmsystem.h>
+#include <SDL_syswm.h>
 #include <io.h>
 #define F_OK 0
 #define R_OK 4
@@ -86,6 +89,17 @@ void media_audio_close(GameAudio *audio) {
 
 void media_set_language(GameAudio *audio, int lang) {
     if (audio) audio->lang = lang;
+}
+
+/* Le voci originali sono tutte MP3 a 128 kbit/s: 16 byte ogni millesimo. */
+uint32_t media_voice_length(const char *asset_name) {
+    char path[256];
+    snprintf(path, sizeof(path), "%sWopr/%s.dat", media_asset_prefix(), asset_name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    long byte = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : 0;
+    fclose(f);
+    return byte > 0 ? (uint32_t)byte / 16u : 0;
 }
 
 /* Play a named MP3 voice clip from the game's Wopr asset folder. */
@@ -170,6 +184,60 @@ void media_pause_all(GameAudio *audio, int fermo) {
     else { Mix_Resume(-1); Mix_ResumeMusic(); }
 }
 
+#ifdef _WIN32
+/* Su Windows i filmati li mostra Windows stesso, come nell'originale, in un
+   riquadro dentro la finestra del gioco. Se non ci riesce, si va avanti. */
+static int comando_film(const char *testo) { return mciSendStringA(testo, NULL, 0, NULL) == 0; }
+
+int media_video_start(MediaPlayer *player, SDL_Renderer *renderer, const char *asset_name) {
+    char testo[600], corto[256];
+    SDL_SysWMinfo info;
+    SDL_Window *finestra = SDL_GetWindowFromID(1);
+    int larga = VIDEO_WIDTH, alta = 600;
+    memset(player, 0, sizeof(*player));
+    player->video_pipe = player->audio_pipe = -1;
+    SDL_VERSION(&info.version);
+    if (!finestra || !SDL_GetWindowWMInfo(finestra, &info)) return 0;
+    SDL_GetRendererOutputSize(renderer, &larga, &alta);
+    snprintf(testo, sizeof(testo), "%sVid\\%s.dat", media_asset_prefix(), asset_name);
+    if (!GetFullPathNameA(testo, sizeof(corto), corto, NULL)) return 0;
+    snprintf(testo, sizeof(testo), "open \"%s\" type mpegvideo alias film parent %llu style child",
+             corto, (unsigned long long)(uintptr_t)info.info.win.window);
+    if (!comando_film(testo)) return 0;
+    player->decoder_pid = 1;
+    /* Il gioco e' in 4:3: si tengono le stesse proporzioni a tutto schermo. */
+    int l = larga, h = alta;
+    if (larga * 3 > alta * 4) l = alta * 4 / 3; else h = larga * 3 / 4;
+    snprintf(testo, sizeof(testo), "put film window at %d %d %d %d", (larga - l) / 2, (alta - h) / 2, l, h);
+    if (comando_film(testo) && comando_film("play film")) return 1;
+    media_video_stop(player);
+    return 0;
+}
+
+int media_video_update(MediaPlayer *player) {
+    char stato[32] = "";
+    if (!player || player->decoder_pid <= 0) return 1;
+    SDL_Delay(20);
+    if (mciSendStringA("status film mode", stato, sizeof(stato), NULL) != 0) return 1;
+    return strcmp(stato, "playing") != 0 && strcmp(stato, "paused") != 0;
+}
+
+void media_video_pause(MediaPlayer *player, int fermo) {
+    if (!player || player->decoder_pid <= 0) return;
+    comando_film(fermo ? "pause film" : "resume film");
+    comando_film(fermo ? "window film state hide" : "window film state show");
+}
+
+void media_video_draw(MediaPlayer *player, SDL_Renderer *renderer) {
+    (void)player; (void)renderer;
+}
+
+void media_video_stop(MediaPlayer *player) {
+    if (!player || player->decoder_pid <= 0) return;
+    comando_film("close film");
+    player->decoder_pid = -1;
+}
+#else
 /* Close a file descriptor once and mark it as unavailable. */
 static void close_fd(int *fd) {
     if (*fd >= 0) close(*fd);
@@ -182,30 +250,6 @@ static void close_child_pipes(MediaPlayer *player) {
     close_fd(&player->audio_pipe);
 }
 
-#ifdef _WIN32
-int media_video_start(MediaPlayer *player, SDL_Renderer *renderer, const char *asset_name) {
-    (void)renderer; (void)asset_name;
-    memset(player, 0, sizeof(*player));
-    player->video_pipe = player->audio_pipe = -1;
-    player->failed = 1;
-    return 0;
-}
-
-int media_video_update(MediaPlayer *player) {
-    (void)player;
-    return 1;
-}
-
-void media_video_draw(MediaPlayer *player, SDL_Renderer *renderer) {
-    (void)player; (void)renderer;
-}
-
-void media_video_stop(MediaPlayer *player) {
-    if (!player) return;
-    player->decoder_pid = -1;
-    close_child_pipes(player);
-}
-#else
 /* Make a decoder output pipe non-blocking so SDL keeps responding to input. */
 static int set_nonblocking(int fd) {
     int flags = fcntl(fd, F_GETFL, 0);
@@ -327,7 +371,9 @@ int media_video_update(MediaPlayer *player) {
         if (player->frame_used == player->frame_size) {
             SDL_UpdateTexture(player->frame_texture, NULL, player->frame_pixels, VIDEO_WIDTH * 3);
             player->frame_used = 0;
-            player->next_frame_at = now + (1000 / VIDEO_RATE);
+            /* Si conta dal fotogramma prima, cosi' il filmato dura quanto deve. */
+            player->next_frame_at += 1000 / VIDEO_RATE;
+            if ((int32_t)(now - player->next_frame_at) > 200) player->next_frame_at = now;
         }
     }
 
@@ -346,12 +392,16 @@ int media_video_update(MediaPlayer *player) {
     return 0;
 }
 
-/* Scale the original 800x592 video frame into the 800x600 game window. */
+void media_video_pause(MediaPlayer *player, int fermo) {
+    if (player && player->audio_device) SDL_PauseAudioDevice(player->audio_device, fermo);
+}
+
+/* L'originale allarga il filmato (800x592) a tutta la finestra. */
 void media_video_draw(MediaPlayer *player, SDL_Renderer *renderer) {
     if (!player || !player->frame_texture) return;
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
-    SDL_Rect display = {0, 4, VIDEO_WIDTH, VIDEO_HEIGHT};
+    SDL_Rect display = {0, 0, VIDEO_WIDTH, 600};
     SDL_RenderCopy(renderer, player->frame_texture, NULL, &display);
     SDL_RenderPresent(renderer);
 }
