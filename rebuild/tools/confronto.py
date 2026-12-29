@@ -216,6 +216,8 @@ def prepara_cartella(cartella, profilo):
     for nome in DATI:
         if (GIOCO / nome).exists():
             (cartella / nome).symlink_to(GIOCO / nome)
+    # Il confronto con l'originale si fa col display normale, senza fosfori.
+    (cartella / "monitor.cfg").write_text("monitor=0 effetto=2 intero=0\n")
     # Un profilo valido: salta presentazione e scansione, come dopo la prima volta.
     if profilo:
         (cartella / "Wargames.cfg").write_text(f'"nfsctwd","{time.strftime("%m-%d-%Y")}"\r\n')

@@ -351,7 +351,7 @@ void monitor_salva(void) {
 
 int monitor_apri(void) {
     char percorso[256];
-    int tipo = MONITOR_NORMALE, effetto = EFFETTO_PIENO, intero = 1, a, b, c;
+    int tipo = MONITOR_VERDE, effetto = EFFETTO_PIENO, intero = 1, a, b, c;
     percorso_scelte(percorso, sizeof(percorso));
     FILE *f = fopen(percorso, "r");
     if (f) {

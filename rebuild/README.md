@@ -39,7 +39,8 @@ senza quel controllo, in `src/classica` va solo quello che fa l'originale.
 F1 apre in qualsiasi momento il menu del monitor: display normale, fosfori verdi,
 fosfori ambra, Commodore e monitor a colori, con effetto pieno, leggero o spento.
 F11 passa da schermo intero a finestra. Le scelte restano in `monitor.cfg`.
-All'inizio c'è il display normale, identico all'originale. Gli altri usano la
+La prima volta parte coi fosfori verdi, come Netshacker; il display normale è
+identico all'originale. I fosfori usano la
 scheda grafica (OpenGL 2.1): se non c'è, resta il display normale.
 
 ## Compilare e avviare
