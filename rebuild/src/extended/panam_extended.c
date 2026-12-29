@@ -113,7 +113,7 @@ void ext_panam_submit(App *a, const char *input) {
         break;
 
     case PANAM_CLASS:
-        if (clean[0] == '1' || clean[0] == 'f' || clean[0] == 'F') {
+        if (!clean[0] || clean[0] == '1' || clean[0] == 'f' || clean[0] == 'F') {
             snprintf(p_class, sizeof(p_class), "FIRST CLASS (F)");
             snprintf(p_seat, sizeof(p_seat), "02A / 02B");
             p_fare = 2840.00;
@@ -210,7 +210,7 @@ void ext_panam_render(App *a) {
     }
     else if (p_step == PANAM_PASSENGER) {
         char buf1[256], buf2[256];
-        snprintf(buf1, sizeof(buf1), is_it ? "ITINERARIO: %s ===> %s" : "ROUTING:    %s ===> %s", p_dep, p_dest);
+        snprintf(buf1, sizeof(buf1), is_it ? "ITINERARIO: %.38s ===> %.38s" : "ROUTING:    %.38s ===> %.38s", p_dep, p_dest);
         snprintf(buf2, sizeof(buf2), is_it ? "DATA:       %s" : "DATE:       %s", p_date);
         app_draw_text(a, buf1, 16, y, cyan); y += 20;
         app_draw_text(a, buf2, 16, y, cyan); y += 28;
@@ -246,16 +246,16 @@ void ext_panam_render(App *a) {
         app_draw_text(a, "+----------------------------------------------------------------------------+", 8, y, amber); y += 20;
 
         char line[256];
-        snprintf(line, sizeof(line), "PASSENGER:  %-48s STATUS: OK / CONFIRMED", p_pass);
+        snprintf(line, sizeof(line), "PASSENGER:  %-48.48s STATUS: OK / CONFIRMED", p_pass);
         app_draw_text(a, line, 16, y, white); y += 18;
 
         snprintf(line, sizeof(line), "DATE OF ISSUE: 08/08/84      FLIGHT: PA-%-4d     CLASS: %-16s", p_flight_num, p_class);
         app_draw_text(a, line, 16, y, cyan); y += 18;
 
-        snprintf(line, sizeof(line), "DEPARTURE:     %-32s DATE: %s", p_dep, p_date);
+        snprintf(line, sizeof(line), "DEPARTURE:     %-32.32s DATE: %.20s", p_dep, p_date);
         app_draw_text(a, line, 16, y, cyan); y += 18;
 
-        snprintf(line, sizeof(line), "DESTINATION:   %-32s SEAT: %s", p_dest, p_seat);
+        snprintf(line, sizeof(line), "DESTINATION:   %-32.32s SEAT: %s", p_dest, p_seat);
         app_draw_text(a, line, 16, y, cyan); y += 18;
 
         snprintf(line, sizeof(line), "BASE FARE:     $ %-10.2f     TAX: $ 70.90      TOTAL: $ %-10.2f", p_fare, p_fare + 70.90);

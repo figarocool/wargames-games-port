@@ -210,8 +210,8 @@ void ext_bank_submit(App *a, const char *input) {
         char src[32] = {0}, dst[32] = {0};
         double amt = 0.0;
         char word[32];
-        if (sscanf(cmd, "%s %s %lf %s", word, src, &amt, dst) == 4 ||
-            sscanf(cmd, "%s %s %s %lf", word, src, dst, &amt) == 4) {
+        if (sscanf(cmd, "%31s %31s %lf %31s", word, src, &amt, dst) == 4 ||
+            sscanf(cmd, "%31s %31s %31s %lf", word, src, dst, &amt) == 4) {
             int src_idx = -1, dst_idx = -1;
             for (int i = 0; i < 4; ++i) {
                 char tmp[16]; lower_str(tmp, sizeof(tmp), b_accounts[i].id);
@@ -254,7 +254,7 @@ void ext_bank_render(App *a) {
     int is_it = app_get_lang(a);
 
     /* Render history rows */
-    int y = 20;
+    int y = 36; /* la prima riga e' del tracciamento */
     for (int i = 0; i < b_history_count; ++i) {
         SDL_Color c = cyan;
         if (strstr(b_history[i], ">>") || strstr(b_history[i], "ACCESSO") || strstr(b_history[i], "GRANTED"))

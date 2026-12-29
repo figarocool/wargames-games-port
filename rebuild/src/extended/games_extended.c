@@ -520,11 +520,59 @@ static int cd_dealer_count = 0;
 static int cd_state = 0; /* 0 = dealing/betting, 1 = player turn, 2 = resolved */
 static char cd_msg[128];
 
+/* Un mazzo vero: finche' dura la mano nessuna carta esce due volte. */
+static Card cd_deck[52];
+static int cd_deck_left = 0;
+
+static void shuffle_deck(void) {
+    for (int i = 0; i < 52; ++i) cd_deck[i] = (Card){2 + i % 13, i / 13};
+    cd_deck_left = 52;
+}
+
 static Card get_random_card(void) {
-    Card c;
-    c.rank = 2 + (rand() % 13);
-    c.suit = rand() % 4;
+    int i = rand() % cd_deck_left;
+    Card c = cd_deck[i];
+    cd_deck[i] = cd_deck[--cd_deck_left];
     return c;
+}
+
+/* Valore di una mano di poker: piu' alto vince. Prima la combinazione, poi le
+   carte, da quelle ripetute di piu' alle singole. */
+static int poker_eval(const Card *hand) {
+    int count[15] = {0}, flush = 1, order[5], n = 0, high = 0;
+    for (int i = 0; i < 5; ++i) {
+        count[hand[i].rank]++;
+        if (hand[i].suit != hand[0].suit) flush = 0;
+    }
+    for (int times = 4; times > 0; --times)
+        for (int rank = 14; rank >= 2; --rank)
+            if (count[rank] == times) order[n++] = rank;
+    int straight = n == 5 && order[0] - order[4] == 4;
+    if (n == 5 && order[0] == 14 && order[1] == 5) { /* A 2 3 4 5 */
+        straight = 1;
+        for (int i = 0; i < 4; ++i) order[i] = order[i + 1];
+        order[4] = 1;
+    }
+    int kind;
+    if (straight && flush) kind = 8;
+    else if (count[order[0]] == 4) kind = 7;
+    else if (n == 2) kind = 6;
+    else if (flush) kind = 5;
+    else if (straight) kind = 4;
+    else if (count[order[0]] == 3) kind = 3;
+    else if (n == 3) kind = 2;
+    else if (n == 4) kind = 1;
+    else kind = 0;
+    for (int i = 0; i < 5; ++i) high = high * 16 + (i < n ? order[i] : 0);
+    return kind << 20 | high;
+}
+
+static const char *poker_name(int value, int is_it) {
+    static const char *const names[2][9] = {
+        {"HIGH CARD", "PAIR", "TWO PAIR", "THREE OF A KIND", "STRAIGHT", "FLUSH", "FULL HOUSE", "FOUR OF A KIND", "STRAIGHT FLUSH"},
+        {"CARTA ALTA", "COPPIA", "DOPPIA COPPIA", "TRIS", "SCALA", "COLORE", "FULL", "POKER", "SCALA COLORE"}
+    };
+    return names[is_it != 0][value >> 20];
 }
 
 static int blackjack_eval(const Card *hand, int count) {
@@ -541,10 +589,11 @@ static int blackjack_eval(const Card *hand, int count) {
     return sum;
 }
 
-void ext_cards_init(App *a, int is_poker) {
-    (void)a;
+/* Una mano nuova. Le fiches restano; chi le ha finite ricomincia da 1000. */
+static void cards_deal(App *a, int is_poker) {
     cd_is_poker = is_poker;
-    cd_chips = 1000;
+    if (cd_chips <= 0) cd_chips = 1000;
+    shuffle_deck();
     cd_state = 0;
     cd_player_count = 0;
     cd_dealer_count = 0;
@@ -579,6 +628,11 @@ void ext_cards_init(App *a, int is_poker) {
     }
 }
 
+void ext_cards_init(App *a, int is_poker) {
+    cd_chips = 1000;
+    cards_deal(a, is_poker);
+}
+
 void ext_cards_submit(App *a, const char *input) {
     int is_it = app_get_lang(a);
     char cmd[64];
@@ -597,7 +651,7 @@ void ext_cards_submit(App *a, const char *input) {
         /* Blackjack Logic */
         if (cd_state == 2) {
             /* Start new hand */
-            ext_cards_init(a, 0);
+            cards_deal(a, 0);
             return;
         }
         if (strcmp(cmd, "h") == 0 || strcmp(cmd, "hit") == 0 || strcmp(cmd, "carta") == 0 || strcmp(cmd, "c") == 0) {
@@ -645,42 +699,51 @@ void ext_cards_submit(App *a, const char *input) {
     } else {
         /* Poker Logic */
         if (cd_state == 2) {
-            ext_cards_init(a, 1);
+            cards_deal(a, 1);
             return;
         }
         /* Discard card indices (1-5) or 'stai' / 'hold' */
         if (strcmp(cmd, "stai") != 0 && strcmp(cmd, "hold") != 0 && strcmp(cmd, "none") != 0 && strcmp(cmd, "nessuna") != 0) {
+            int changed[5] = {0}, asked = 0;
             for (size_t i = 0; cmd[i]; ++i) {
-                if (cmd[i] >= '1' && cmd[i] <= '5') {
-                    int idx = cmd[i] - '1';
-                    cd_player_hand[idx] = get_random_card();
-                }
+                if (cmd[i] >= '1' && cmd[i] <= '5') { changed[cmd[i] - '1'] = 1; asked = 1; }
             }
+            if (!asked) return; /* non capito: resta scritto cosa si puo' fare */
+            for (int i = 0; i < 5; ++i)
+                if (changed[i]) cd_player_hand[i] = get_random_card();
         }
-        /* Dealer swaps up to 2 cards randomly */
-        for (int i = 0; i < 2; ++i) {
-            cd_dealer_hand[rand() % 5] = get_random_card();
+        /* Joshua tiene le carte ripetute e cambia fino a tre delle altre; con
+           scala, colore o meglio non tocca niente. */
+        if (poker_eval(cd_dealer_hand) >> 20 < 4) {
+            int count[15] = {0}, swaps = 0;
+            for (int i = 0; i < 5; ++i) count[cd_dealer_hand[i].rank]++;
+            for (int rank = 2; rank < 14 && swaps < 3; ++rank)
+                for (int i = 0; i < 5 && swaps < 3; ++i)
+                    if (cd_dealer_hand[i].rank == rank && count[rank] == 1) {
+                        count[rank] = 0;
+                        cd_dealer_hand[i] = get_random_card();
+                        count[cd_dealer_hand[i].rank] += 2; /* appena presa: resta */
+                        ++swaps;
+                    }
         }
 
         cd_state = 2;
-        int p_high = 0, d_high = 0;
-        for (int i = 0; i < 5; ++i) {
-            if (cd_player_hand[i].rank > p_high) p_high = cd_player_hand[i].rank;
-            if (cd_dealer_hand[i].rank > d_high) d_high = cd_dealer_hand[i].rank;
-        }
-
-        if (p_high >= d_high) {
+        int mine = poker_eval(cd_player_hand), his = poker_eval(cd_dealer_hand);
+        if (mine > his) {
             cd_chips += 100;
             app_play_sound(a, "Warxor0");
-            snprintf(cd_msg, sizeof(cd_msg), "%s",
-                     is_it ? "SHOWDOWN: HAI VINTO IL PIATTO CONTRO JOSHUA! [INVIO PER NUOVA MANO]" :
-                             "SHOWDOWN: YOU WON THE POT AGAINST JOSHUA! [ENTER FOR NEW HAND]");
+            snprintf(cd_msg, sizeof(cd_msg), is_it ? "HAI VINTO IL PIATTO: %s CONTRO %s. [INVIO PER NUOVA MANO]" :
+                                                     "YOU WON THE POT: %s AGAINST %s. [ENTER FOR NEW HAND]",
+                     poker_name(mine, is_it), poker_name(his, is_it));
+        } else if (mine == his) {
+            snprintf(cd_msg, sizeof(cd_msg), is_it ? "PAREGGIO: %s PER TUTTI E DUE. [INVIO PER NUOVA MANO]" :
+                                                     "TIE: %s FOR BOTH. [ENTER FOR NEW HAND]", poker_name(mine, is_it));
         } else {
             cd_chips -= 100;
             app_play_sound(a, "Waracdnd");
-            snprintf(cd_msg, sizeof(cd_msg), "%s",
-                     is_it ? "SHOWDOWN: JOSHUA HA LA CARTA PIU' ALTA! [INVIO PER NUOVA MANO]" :
-                             "SHOWDOWN: JOSHUA WINS THE POT! [ENTER FOR NEW HAND]");
+            snprintf(cd_msg, sizeof(cd_msg), is_it ? "JOSHUA VINCE: %s CONTRO %s. [INVIO PER NUOVA MANO]" :
+                                                     "JOSHUA WINS: %s AGAINST %s. [ENTER FOR NEW HAND]",
+                     poker_name(his, is_it), poker_name(mine, is_it));
         }
     }
 }

@@ -2,7 +2,9 @@
 #include "extended.h"
 #include "../classica/schermo.h"
 
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 struct App {
     char scritto[128];
@@ -94,6 +96,7 @@ static void tasto_premuto(App *a, Extra quale, uint32_t tasto) {
 
 void extra_gioca(Extra quale) {
     App a = {0};
+    srand((unsigned)time(NULL)); /* carte e mosse diverse ogni volta */
     schermo_metti_da_parte();
     zona_scorrimento(1, RIGHE);
     svuota_tasti();
