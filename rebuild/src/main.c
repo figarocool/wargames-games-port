@@ -33,7 +33,8 @@ static void menu(void) {
     scritta(160, 325, "4. ENGLISH  (EXTENDED)", BIANCO);
     scritta(140, 385, "ENTER CHOICE [1-4] / SCEGLI [1-4]: ", VERDINO);
     quadratino(420, 385, AZZURRINO);
-    scritta(140, 445, "F1: MONITOR A FOSFORI / PHOSPHOR MONITOR", AZZURRINO);
+    scritta(140, 441, "F1:  CAMBIA MONITOR / CHANGE MONITOR", AZZURRINO);
+    scritta(140, 465, "F11: SCHERMO INTERO / FULL SCREEN", AZZURRINO);
     do {
         scelta = (int)prossimo_tasto() - '0';
         pausa_fissa(10);
