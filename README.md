@@ -21,8 +21,10 @@ Tutti gli asset di gioco e i binari precompilati sono inclusi nel repository:
   wargame.exe
   ```
   *(Tutte le librerie SDL2 e le dipendenze DLL sono già fornite nella cartella).*
-- **Su macOS:**
-  I binari universali (Apple Silicon M1/M2/M3/M4 + Intel) vengono compilati e rilasciati automaticamente tramite **GitHub Actions** nella scheda *Releases* del repository.
+- **Su macOS (Apple Silicon):**
+  Il pacchetto è nella scheda *Releases*. Servono le librerie: `brew install sdl2 sdl2_mixer ffmpeg`, poi `./wargame-macos`.
+
+Su Linux servono le librerie SDL2 e SDL2_mixer e il programma `ffmpeg` per i filmati (vedi sotto).
 
 ---
 
