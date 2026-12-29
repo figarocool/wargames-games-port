@@ -180,6 +180,17 @@ void ext_bank_submit(App *a, const char *input) {
         return;
     }
 
+    if (strncmp(cmd, "saldo", 5) == 0 || strncmp(cmd, "balance", 7) == 0) {
+        for (int i = 0; i < 4; ++i) {
+            char id[16]; lower_str(id, sizeof(id), b_accounts[i].id);
+            if (!strstr(cmd, id)) continue;
+            bank_push(">> %s %s: $ %.2f", b_accounts[i].id, b_accounts[i].name, b_accounts[i].balance);
+            return;
+        }
+        bank_push(is_it ? "CONTO NON TROVATO. ESEMPIO: SALDO DL-1983" : "ACCOUNT NOT FOUND. EXAMPLE: BALANCE DL-1983");
+        return;
+    }
+
     if (strstr(cmd, "conti") || strstr(cmd, "accounts") || strstr(cmd, "list")) {
         bank_push("------------------------------------------------------------------");
         bank_push(is_it ? "ID CONTO   INTESTATARIO                     SALDO ATTUALE" :
