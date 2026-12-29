@@ -28,15 +28,24 @@ risposte inglesi del film.
 | `src/classica/simulazione.c` | pagine di rete e guerra termonucleare globale |
 | `src/classica/norad.c` | dalla fuga al NORAD |
 | `src/extended/` | i giochi in più; `ponte.c` li apre sopra la storia |
+| `src/monitor.c` | la finestra e il monitor a fosfori |
 | `src/media.c` | suoni, voci e filmati |
 
 Le aggiunte si aprono dalla storia solo dopo un controllo `schermo_esteso()`:
 senza quel controllo, in `src/classica` va solo quello che fa l'originale.
 
+## Monitor (F1)
+
+F1 apre in qualsiasi momento il menu del monitor: display normale, fosfori verdi,
+fosfori ambra, Commodore e monitor a colori, con effetto pieno, leggero o spento.
+F11 passa da schermo intero a finestra. Le scelte restano in `monitor.cfg`.
+All'inizio c'è il display normale, identico all'originale. Gli altri usano la
+scheda grafica (OpenGL 2.1): se non c'è, resta il display normale.
+
 ## Compilare e avviare
 
 ```sh
-sudo apt install build-essential pkg-config libsdl2-dev libsdl2-mixer-dev libx11-dev ffmpeg
+sudo apt install build-essential pkg-config libsdl2-dev libsdl2-mixer-dev libx11-dev libgl-dev ffmpeg
 make
 ./wargame-c
 ```

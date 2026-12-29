@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libsdl2-dev libsdl2-mixer-dev libx11-dev ffmpeg
+          sudo apt-get install -y build-essential pkg-config libsdl2-dev libsdl2-mixer-dev libx11-dev libgl-dev ffmpeg
 
       - name: Build Linux executable
         run: |
@@ -60,7 +60,7 @@ jobs:
           x86_64-w64-mingw32-gcc -O2 -std=c11 \
             $(pkg-config --cflags sdl2 SDL2_mixer) \
             -o wargame.exe \
-            rebuild/src/main.c rebuild/src/media.c \
+            rebuild/src/main.c rebuild/src/media.c rebuild/src/monitor.c \
             rebuild/src/classica/*.c rebuild/src/extended/*.c \
             -lmingw32 -lSDL2main $(pkg-config --libs sdl2 SDL2_mixer) -lwinmm -lm
 
@@ -85,7 +85,7 @@ jobs:
           clang -O2 -std=c11 \
             $(pkg-config --cflags sdl2 SDL2_mixer) \
             -o wargame-macos \
-            rebuild/src/main.c rebuild/src/media.c \
+            rebuild/src/main.c rebuild/src/media.c rebuild/src/monitor.c \
             rebuild/src/classica/*.c rebuild/src/extended/*.c \
             $(pkg-config --libs sdl2 SDL2_mixer) -lm
           chmod +x ./wargame-macos

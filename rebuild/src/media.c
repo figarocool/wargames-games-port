@@ -189,16 +189,15 @@ void media_pause_all(GameAudio *audio, int fermo) {
    riquadro dentro la finestra del gioco. Se non ci riesce, si va avanti. */
 static int comando_film(const char *testo) { return mciSendStringA(testo, NULL, 0, NULL) == 0; }
 
-int media_video_start(MediaPlayer *player, SDL_Renderer *renderer, const char *asset_name) {
+int media_video_start(MediaPlayer *player, SDL_Window *finestra, const char *asset_name) {
     char testo[600], corto[256];
     SDL_SysWMinfo info;
-    SDL_Window *finestra = SDL_GetWindowFromID(1);
     int larga = VIDEO_WIDTH, alta = 600;
     memset(player, 0, sizeof(*player));
     player->video_pipe = player->audio_pipe = -1;
     SDL_VERSION(&info.version);
     if (!finestra || !SDL_GetWindowWMInfo(finestra, &info)) return 0;
-    SDL_GetRendererOutputSize(renderer, &larga, &alta);
+    SDL_GetWindowSize(finestra, &larga, &alta);
     snprintf(testo, sizeof(testo), "%sVid\\%s.dat", media_asset_prefix(), asset_name);
     if (!GetFullPathNameA(testo, sizeof(corto), corto, NULL)) return 0;
     snprintf(testo, sizeof(testo), "open \"%s\" type mpegvideo alias film parent %llu style child",
@@ -228,9 +227,7 @@ void media_video_pause(MediaPlayer *player, int fermo) {
     comando_film(fermo ? "window film state hide" : "window film state show");
 }
 
-void media_video_draw(MediaPlayer *player, SDL_Renderer *renderer) {
-    (void)player; (void)renderer;
-}
+const void *media_video_frame(const MediaPlayer *player) { (void)player; return NULL; }
 
 void media_video_stop(MediaPlayer *player) {
     if (!player || player->decoder_pid <= 0) return;
@@ -257,15 +254,17 @@ static int set_nonblocking(int fd) {
 }
 
 /* Fork FFmpeg to decode a game MPEG into raw video frames and PCM audio. */
-int media_video_start(MediaPlayer *player, SDL_Renderer *renderer, const char *asset_name) {
-    (void)renderer;
+int media_video_start(MediaPlayer *player, SDL_Window *finestra, const char *asset_name) {
+    (void)finestra;
     memset(player, 0, sizeof(*player));
     player->video_pipe = player->audio_pipe = -1;
     player->frame_size = (size_t)VIDEO_WIDTH * VIDEO_HEIGHT * 3;
     player->frame_pixels = malloc(player->frame_size);
-    player->frame_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB24,
-                                               SDL_TEXTUREACCESS_STREAMING, VIDEO_WIDTH, VIDEO_HEIGHT);
-    if (!player->frame_pixels || !player->frame_texture) {
+    if (player->frame_pixels)
+        player->grezzo = SDL_CreateRGBSurfaceWithFormatFrom(player->frame_pixels, VIDEO_WIDTH, VIDEO_HEIGHT, 24,
+                                                            VIDEO_WIDTH * 3, SDL_PIXELFORMAT_RGB24);
+    player->fotogramma = SDL_CreateRGBSurfaceWithFormat(0, VIDEO_WIDTH, 600, 32, SDL_PIXELFORMAT_ARGB8888);
+    if (!player->grezzo || !player->fotogramma) {
         player->failed = 1;
         media_video_stop(player);
         return 0;
@@ -369,7 +368,8 @@ int media_video_update(MediaPlayer *player) {
             else { player->video_eof = 1; close_fd(&player->video_pipe); break; }
         }
         if (player->frame_used == player->frame_size) {
-            SDL_UpdateTexture(player->frame_texture, NULL, player->frame_pixels, VIDEO_WIDTH * 3);
+            /* L'originale allarga il filmato (800x592) a tutta la finestra. */
+            SDL_BlitScaled(player->grezzo, NULL, player->fotogramma, NULL);
             player->frame_used = 0;
             /* Si conta dal fotogramma prima, cosi' il filmato dura quanto deve. */
             player->next_frame_at += 1000 / VIDEO_RATE;
@@ -396,33 +396,30 @@ void media_video_pause(MediaPlayer *player, int fermo) {
     if (player && player->audio_device) SDL_PauseAudioDevice(player->audio_device, fermo);
 }
 
-/* L'originale allarga il filmato (800x592) a tutta la finestra. */
-void media_video_draw(MediaPlayer *player, SDL_Renderer *renderer) {
-    if (!player || !player->frame_texture) return;
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-    SDL_RenderClear(renderer);
-    SDL_Rect display = {0, 0, VIDEO_WIDTH, 600};
-    SDL_RenderCopy(renderer, player->frame_texture, NULL, &display);
-    SDL_RenderPresent(renderer);
+const void *media_video_frame(const MediaPlayer *player) {
+    return player->fotogramma ? player->fotogramma->pixels : NULL;
 }
 
 /* Stop FFmpeg and release its pipes, audio device, frame buffer, and texture. */
 void media_video_stop(MediaPlayer *player) {
     if (!player) return;
+    /* Prima si chiudono i tubi e si ferma di netto: ffmpeg, bloccato mentre
+       scrive, non risponderebbe a una richiesta gentile. */
+    close_child_pipes(player);
     if (player->decoder_pid > 0) {
-        kill(player->decoder_pid, SIGTERM);
+        kill(player->decoder_pid, SIGKILL);
         waitpid(player->decoder_pid, NULL, 0);
     }
     player->decoder_pid = -1;
-    close_child_pipes(player);
     if (player->audio_device) {
         SDL_ClearQueuedAudio(player->audio_device);
         SDL_CloseAudioDevice(player->audio_device);
         player->audio_device = 0;
     }
-    if (player->frame_texture) SDL_DestroyTexture(player->frame_texture);
+    if (player->grezzo) SDL_FreeSurface(player->grezzo);
+    if (player->fotogramma) SDL_FreeSurface(player->fotogramma);
     free(player->frame_pixels);
-    player->frame_texture = NULL;
+    player->grezzo = player->fotogramma = NULL;
     player->frame_pixels = NULL;
     player->frame_used = player->frame_size = 0;
 }

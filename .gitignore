@@ -13,3 +13,4 @@
 
 # Python cache
 /rebuild/tools/__pycache__/
+monitor.cfg

@@ -17,7 +17,8 @@ typedef struct {
     size_t frame_size;
     size_t frame_used;
     uint8_t *frame_pixels;
-    SDL_Texture *frame_texture;
+    SDL_Surface *grezzo;     /* il fotogramma come esce da ffmpeg */
+    SDL_Surface *fotogramma; /* allargato a 800x600, pronto da mostrare */
     SDL_AudioDeviceID audio_device;
     uint32_t next_frame_at;
 } MediaPlayer;
@@ -53,11 +54,12 @@ void media_phone_ring(GameAudio *audio);
 void media_pause_all(GameAudio *audio, int fermo);
 
 /* Start a bundled MPEG clip; frames and sound are decoded by the ffmpeg CLI. */
-int media_video_start(MediaPlayer *player, SDL_Renderer *renderer, const char *asset_name);
+int media_video_start(MediaPlayer *player, SDL_Window *finestra, const char *asset_name);
 /* Poll both decoder pipes. Returns nonzero when playback has ended or failed. */
 int media_video_update(MediaPlayer *player);
 void media_video_pause(MediaPlayer *player, int fermo);
-void media_video_draw(MediaPlayer *player, SDL_Renderer *renderer);
+/* 800x600 ARGB8888, o NULL se il filmato lo mostra Windows da solo. */
+const void *media_video_frame(const MediaPlayer *player);
 void media_video_stop(MediaPlayer *player);
 int media_video_active(const MediaPlayer *player);
 

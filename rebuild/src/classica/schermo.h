@@ -24,7 +24,7 @@
 #define VERDE 0x00d000u        /* terminale di McKittrick */
 #define VERDE_CHIARO 0x00f000u /* dal NORAD in poi */
 
-int schermo_apri(SDL_Renderer *disegno, GameAudio *audio);
+int schermo_apri(GameAudio *audio);
 void schermo_scegli(int italiano, int esteso);
 /* Gioca un capitolo. Restituisce 0 se il giocatore ha chiesto di uscire. */
 int schermo_gioca(void (*capitolo)(void));

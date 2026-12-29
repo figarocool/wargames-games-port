@@ -17,8 +17,7 @@
 #include "classica/schermo.h"
 #include "extended/extended.h"
 #include "media.h"
-
-enum { LARGHEZZA = 800, ALTEZZA = 600 };
+#include "monitor.h"
 
 static int scelta; /* 1-4, come nel menu */
 
@@ -34,6 +33,7 @@ static void menu(void) {
     scritta(160, 325, "4. ENGLISH  (EXTENDED)", BIANCO);
     scritta(140, 385, "ENTER CHOICE [1-4] / SCEGLI [1-4]: ", VERDINO);
     quadratino(420, 385, AZZURRINO);
+    scritta(140, 445, "F1: MONITOR A FOSFORI / PHOSPHOR MONITOR", AZZURRINO);
     do {
         scelta = (int)prossimo_tasto() - '0';
         pausa_fissa(10);
@@ -103,28 +103,18 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     scegli_colori_x11();
-    Uint32 modo = getenv("WARGAME_WINDOWED") ? SDL_WINDOW_BORDERLESS : SDL_WINDOW_FULLSCREEN_DESKTOP;
-    SDL_Window *finestra = SDL_CreateWindow("Wargames - C reconstruction", SDL_WINDOWPOS_CENTERED,
-                                            SDL_WINDOWPOS_CENTERED, LARGHEZZA, ALTEZZA, SDL_WINDOW_SHOWN | modo);
-    /* Il disegno via software tiene i colori esatti ed e' abbastanza veloce. */
-    SDL_Renderer *disegno = finestra ? SDL_CreateRenderer(finestra, -1, SDL_RENDERER_SOFTWARE) : NULL;
-    if (finestra && !disegno) disegno = SDL_CreateRenderer(finestra, -1, SDL_RENDERER_ACCELERATED);
-    if (!disegno || !schermo_apri(disegno, &audio)) {
+    if (!monitor_apri() || !schermo_apri(&audio)) {
         fprintf(stderr, "Finestra non disponibile: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_RenderSetLogicalSize(disegno, LARGHEZZA, ALTEZZA);
     media_audio_init(&audio);
-    SDL_StartTextInput();
-    SDL_ShowCursor(SDL_DISABLE);
 
     gioca_storia();
 
     SDL_StopTextInput();
     schermo_chiudi();
     media_audio_close(&audio);
-    SDL_DestroyRenderer(disegno);
-    SDL_DestroyWindow(finestra);
+    monitor_chiudi();
     SDL_Quit();
     return 0;
 }

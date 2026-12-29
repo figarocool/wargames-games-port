@@ -35,7 +35,7 @@ Il gioco è compatibile con qualsiasi distribuzione Linux moderna (e compilabile
 #### Debian / Ubuntu / Linux Mint / Pop!_OS:
 ```bash
 sudo apt update
-sudo apt install build-essential pkg-config libsdl2-dev libsdl2-mixer-dev libx11-dev ffmpeg
+sudo apt install build-essential pkg-config libsdl2-dev libsdl2-mixer-dev libx11-dev libgl-dev ffmpeg
 ```
 
 #### Fedora / RHEL:
@@ -86,6 +86,8 @@ All'avvio, il menu principale consente di selezionare la lingua e la modalità d
 
 - **Modalità Classica**: Ricostruzione fedele dell'esperienza originale del videogioco e della narrazione cult del film.
 - **Versione Estesa**: la stessa storia della Classica, con più cose: sistemi da violare e giochi veri da scoprire strada facendo.
+
+**Monitor retro (F1):** fosfori verdi, ambra, Commodore o monitor a colori, con vetro curvo, righe e scia. F11 passa da schermo intero a finestra.
 
 ---
 

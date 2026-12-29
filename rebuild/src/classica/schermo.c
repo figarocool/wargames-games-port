@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "schermo.h"
 #include "caratteri.h"
+#include "../monitor.h"
 
 #include <math.h>
 #include <setjmp.h>
@@ -24,8 +25,6 @@ enum {
 char risposta[128];
 
 static struct {
-    SDL_Renderer *disegno;   /* la finestra */
-    SDL_Texture *vetro;      /* copia della tela mandata alla finestra */
     SDL_Surface *tela;       /* l'immagine 800x600 su cui si scrive */
     SDL_Renderer *pennello;  /* per tracciare linee sulla tela */
     GameAudio *audio;
@@ -39,6 +38,7 @@ static struct {
     int freccia[2];
     int frecce_in_coda;
     int domanda_aperta;
+    int vuole_monitor;       /* e' stato premuto F1 */
     struct { SDL_Surface *tela; int riga, colonna, prima, ultima; uint32_t colore; } da_parte;
     jmp_buf uscita;
 } s;
@@ -59,11 +59,7 @@ void schermo_ritoccato(void) { s.ritoccata = 1; }
 /* ---- Finestra e tastiera ------------------------------------------------ */
 
 static void mostra(void) {
-    SDL_UpdateTexture(s.vetro, NULL, s.tela->pixels, s.tela->pitch);
-    SDL_SetRenderDrawColor(s.disegno, 0, 0, 0, 255);
-    SDL_RenderClear(s.disegno);
-    SDL_RenderCopy(s.disegno, s.vetro, NULL, NULL);
-    SDL_RenderPresent(s.disegno);
+    monitor_mostra(s.tela->pixels);
     s.ritoccata = 0;
 }
 
@@ -145,6 +141,82 @@ static void chiedi_uscita(void) {
     mostra();
 }
 
+/* ---- Menu del monitor (F1) ---- */
+
+static void quadratone(int x, int y, int larga, int alta, uint32_t rgb) {
+    SDL_Rect dove = {x, y, larga, alta};
+    SDL_FillRect(s.tela, &dove, 0xff000000u | rgb);
+}
+
+enum { VOCE_EFFETTO = QUANTI_MONITOR, VOCE_INTERO, VOCE_CHIUDI, VOCI_MONITOR };
+
+static void disegna_menu_monitor(int scelta) {
+    enum { MENU_X = 232, MENU_Y = 176, MENU_L = 336, RIGA = 22, CHIARO = 0xffffff, SPENTO = 0x9aa4a6 };
+    static const char *const voci[2][QUANTI_MONITOR] = {
+        {"NORMAL DISPLAY", "GREEN PHOSPHOR", "AMBER PHOSPHOR", "COMMODORE", "COLOUR MONITOR"},
+        {"DISPLAY NORMALE", "FOSFORI VERDI", "FOSFORI AMBRA", "COMMODORE", "MONITOR A COLORI"}
+    };
+    static const char *const effetti[2][QUANTI_EFFETTI] = {{"OFF", "LIGHT", "FULL"}, {"SPENTO", "LEGGERO", "PIENO"}};
+    int it = s.italiano != 0, alta = RIGA * (VOCI_MONITOR + 3);
+    quadratone(MENU_X - 2, MENU_Y - 2, MENU_L + 4, alta + 4, CHIARO);
+    quadratone(MENU_X, MENU_Y, MENU_L, alta, 0x000000);
+    scritta(MENU_X + 16, MENU_Y + 12, "MONITOR", CHIARO);
+    for (int i = 0; i < VOCI_MONITOR; ++i) {
+        char testo[64];
+        int y = MENU_Y + 12 + RIGA * (i + 1) + (i >= VOCE_EFFETTO ? RIGA / 2 : 0);
+        if (i < QUANTI_MONITOR)
+            snprintf(testo, sizeof(testo), "%s %s", i == monitor_tipo() ? "*" : " ", voci[it][i]);
+        else if (i == VOCE_EFFETTO)
+            snprintf(testo, sizeof(testo), "  %s: %s", it ? "EFFETTO" : "EFFECT", effetti[it][monitor_effetto()]);
+        else if (i == VOCE_INTERO)
+            snprintf(testo, sizeof(testo), "  %s: %s", it ? "SCHERMO INTERO (F11)" : "FULL SCREEN (F11)",
+                     monitor_schermo_intero() ? (it ? "SI" : "YES") : "NO");
+        else snprintf(testo, sizeof(testo), "  %s", it ? "CHIUDI" : "CLOSE");
+        if (i == scelta) quadratone(MENU_X + 8, y - 2, MENU_L - 16, RIGA - 2, CHIARO);
+        scritta(MENU_X + 16, y, testo, i == scelta ? 0x000000 : i == monitor_tipo() ? CHIARO : SPENTO);
+    }
+}
+
+/* Gioco e suoni aspettano. La scelta si vede subito, anche dietro al menu. */
+static void menu_monitor(void) {
+    SDL_Surface *sotto = SDL_ConvertSurface(s.tela, s.tela->format, 0);
+    int scelta = monitor_tipo(), aperto = sotto != NULL;
+    s.vuole_monitor = 0;
+    media_pause_all(s.audio, 1);
+    while (aperto) {
+        disegna_menu_monitor(scelta);
+        mostra();
+        SDL_Event e;
+        while (aperto && SDL_PollEvent(&e)) {
+            int invio = 0;
+            if (e.type == SDL_QUIT) { SDL_FreeSurface(sotto); longjmp(s.uscita, 1); }
+            if (e.type != SDL_KEYDOWN) continue;
+            switch (e.key.keysym.sym) {
+            case SDLK_UP: scelta = (scelta + VOCI_MONITOR - 1) % VOCI_MONITOR; break;
+            case SDLK_DOWN: scelta = (scelta + 1) % VOCI_MONITOR; break;
+            case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: invio = !e.key.repeat; break;
+            case SDLK_F11: if (!e.key.repeat) monitor_cambia_schermo_intero(); break;
+            case SDLK_F1: case SDLK_ESCAPE: if (!e.key.repeat) aperto = 0; break;
+            default: break;
+            }
+            if (!invio) continue;
+            if (scelta < QUANTI_MONITOR) monitor_scegli(scelta, monitor_effetto());
+            else if (scelta == VOCE_EFFETTO) monitor_scegli(monitor_tipo(), (monitor_effetto() + 1) % QUANTI_EFFETTI);
+            else if (scelta == VOCE_INTERO) monitor_cambia_schermo_intero();
+            else aperto = 0;
+        }
+        SDL_Delay(10);
+    }
+    if (sotto) {
+        SDL_SetSurfaceBlendMode(sotto, SDL_BLENDMODE_NONE);
+        SDL_BlitSurface(sotto, NULL, s.tela, NULL);
+        SDL_FreeSurface(sotto);
+    }
+    monitor_salva();
+    media_pause_all(s.audio, 0);
+    mostra();
+}
+
 /* Raccoglie gli eventi. Restituisce 1 se e' stato premuto ESC. */
 static int raccogli(void) {
     SDL_Event e;
@@ -164,6 +236,10 @@ static int raccogli(void) {
             if (!s.esteso || !e.key.repeat) aggiungi_tasto('\r');
             break;
         case SDLK_BACKSPACE: aggiungi_tasto('\b'); break;
+        case SDLK_F1: if (!e.key.repeat) s.vuole_monitor = 1; break;
+        case SDLK_F11:
+            if (!e.key.repeat) { monitor_cambia_schermo_intero(); monitor_salva(); }
+            break;
         case SDLK_UP: s.freccia[0] = 1; if (s.frecce_in_coda) aggiungi_tasto(TASTO_SU); break;
         case SDLK_DOWN: s.freccia[1] = 1; if (s.frecce_in_coda) aggiungi_tasto(TASTO_GIU); break;
         case SDLK_LEFT: if (s.frecce_in_coda) aggiungi_tasto(TASTO_SINISTRA); break;
@@ -176,7 +252,10 @@ static int raccogli(void) {
 
 static void aggiorna(void) {
     if (raccogli()) chiedi_uscita();
-    if (s.ritoccata) mostra();
+    if (s.vuole_monitor) menu_monitor();
+    /* I monitor a fosfori si muovono sempre; il display normale solo se serve. */
+    if (monitor_tipo() == MONITOR_NORMALE ? s.ritoccata : monitor_si_muove() || (s.ritoccata && monitor_effetto() == EFFETTO_SPENTO))
+        mostra();
 }
 
 void svuota_tasti(void) { aggiorna(); s.numero_tasti = 0; }
@@ -635,16 +714,31 @@ void titolo_scorrevole(const char *nome) {
 
 /* Gioca un filmato fino in fondo. ESC lo ferma e chiede se uscire. */
 void filmato(const char *nome) {
+    uint32_t ultimo = 0;
+    int saltato = 0;
     media_stop_voice(s.audio);
-    if (media_video_start(&s.film, s.disegno, nome)) {
+    if (media_video_start(&s.film, monitor_finestra(), nome)) {
         while (!media_video_update(&s.film)) {
             if (raccogli()) {
                 media_video_pause(&s.film, 1);
                 chiedi_uscita();
                 media_video_pause(&s.film, 0);
             }
-            if (salta_richiesto()) break;
-            media_video_draw(&s.film, s.disegno);
+            const void *fotogramma = media_video_frame(&s.film);
+            if (s.vuole_monitor && fotogramma) {
+                media_video_pause(&s.film, 1);
+                menu_monitor();
+                media_video_pause(&s.film, 0);
+            }
+            s.vuole_monitor = 0;
+            /* INVIO nell'Estesa salta il filmato. */
+            for (int i = 0; s.esteso && i < s.numero_tasti; ++i)
+                if (s.tasti[i] == '\r') saltato = 1;
+            if (saltato) { s.numero_tasti = 0; break; }
+            if (fotogramma && SDL_GetTicks() - ultimo >= 16) {
+                ultimo = SDL_GetTicks();
+                monitor_mostra(fotogramma);
+            }
             SDL_Delay(2);
         }
         media_video_stop(&s.film);
@@ -697,14 +791,11 @@ void schermo_riprendi(void) {
 
 /* ---- Apertura e chiusura ------------------------------------------------ */
 
-int schermo_apri(SDL_Renderer *disegno, GameAudio *audio) {
-    s.disegno = disegno;
+int schermo_apri(GameAudio *audio) {
     s.audio = audio;
     s.tela = SDL_CreateRGBSurfaceWithFormat(0, LARGHEZZA, ALTEZZA, 32, SDL_PIXELFORMAT_ARGB8888);
-    s.vetro = SDL_CreateTexture(disegno, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
-                                LARGHEZZA, ALTEZZA);
     if (s.tela) s.pennello = SDL_CreateSoftwareRenderer(s.tela);
-    if (!s.tela || !s.vetro || !s.pennello) return 0;
+    if (!s.tela || !s.pennello) return 0;
     SDL_SetSurfaceBlendMode(s.tela, SDL_BLENDMODE_NONE);
     s.prima = 1; s.ultima = RIGHE;
     s.colore = AZZURRO;
@@ -724,7 +815,6 @@ int schermo_gioca(void (*capitolo)(void)) {
 void schermo_chiudi(void) {
     if (s.da_parte.tela) SDL_FreeSurface(s.da_parte.tela);
     if (s.pennello) SDL_DestroyRenderer(s.pennello);
-    if (s.vetro) SDL_DestroyTexture(s.vetro);
     if (s.tela) SDL_FreeSurface(s.tela);
     memset(&s, 0, sizeof(s));
 }
