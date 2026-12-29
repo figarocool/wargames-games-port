@@ -5,6 +5,7 @@
 #include <math.h>
 #include <setjmp.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
@@ -16,7 +17,7 @@ enum {
     USCITA_X = 223, USCITA_Y = 275,
     PANNELLO_X = 88, PANNELLO_Y = 544, PANNELLO_L = 592,
     QUADRO_X = 16, FOTO_X = 200, FOTO_L = 400, FOTO_A = 300, CARTELLO_FOTO_Y = 340,
-    CARTELLO_BASSO_Y = 530, TITOLO_Y = 568, TITOLO_L = 1720, TITOLO_A = 32,
+    CARTELLO_BASSO_Y = 530, TITOLO_Y = 568, TITOLO_A = 32,
     MAX_TASTI = 64, MAX_RISPOSTA = 49
 };
 
@@ -585,19 +586,39 @@ void avviso_lampeggiante(const char *nome, int volte) {
     if (avviso) SDL_FreeSurface(avviso);
 }
 
+/* Lo spazio fra due parole (almeno cinque colonne scure) piu' vicino a x. */
+static int spazio_vicino(const SDL_Surface *immagine, int x) {
+    enum { SPAZIO = 5, SCURO = 20 };
+    int migliore = x, distanza = immagine->w, scure = 0;
+    for (int colonna = 0; colonna < immagine->w; ++colonna) {
+        int scura = 1;
+        for (int y = 0; y < immagine->h && scura; ++y) {
+            uint32_t c = ((const uint32_t *)((const uint8_t *)immagine->pixels + y * immagine->pitch))[colonna];
+            scura = (c >> 16 & 255) <= SCURO && (c >> 8 & 255) <= SCURO && (c & 255) <= SCURO;
+        }
+        scure = scura ? scure + 1 : 0;
+        if (scure >= SPAZIO && abs(colonna - 1 - x) < distanza) {
+            migliore = colonna - 1;
+            distanza = abs(migliore - x);
+        }
+    }
+    return migliore;
+}
+
 /* La scritta della presentazione passa da destra a sinistra in tre pezzi,
-   due punti per volta. */
+   due punti per volta. L'originale taglia sempre alle colonne 475 e 1455: qui
+   si taglia nello spazio piu' vicino, perche' la scritta puo' cambiare. */
 void titolo_scorrevole(const char *nome) {
-    static const struct { int da, a, corsa; } pezzi[] = {
-        {0, 475, 1276}, {475, 1455, 1780}, {1455, TITOLO_L, 534}
-    };
+    enum { SI_FERMA_A = 266 };
     SDL_Surface *titolo = carica(nome);
+    if (!titolo) return;
+    int tagli[4] = {0, spazio_vicino(titolo, 475), spazio_vicino(titolo, 1455), titolo->w};
     uint32_t prossimo = SDL_GetTicks();
-    for (int i = 0; titolo && i < 3; ++i) {
-        for (int fatta = 2; fatta <= pezzi[i].corsa; fatta += 2) {
-            int larga = pezzi[i].a - pezzi[i].da + 1;
-            if (pezzi[i].da + larga > TITOLO_L) larga = TITOLO_L - pezzi[i].da;
-            SDL_Rect parte = {pezzi[i].da, 0, larga, TITOLO_A};
+    for (int i = 0; i < 3; ++i) {
+        int larga = tagli[i + 1] - tagli[i];
+        int corsa = LARGHEZZA + (i < 2 ? larga + 1 : -SI_FERMA_A);
+        for (int fatta = 2; fatta <= corsa; fatta += 2) {
+            SDL_Rect parte = {tagli[i], 0, larga, TITOLO_A};
             SDL_Rect dove = {LARGHEZZA - fatta, TITOLO_Y, larga, TITOLO_A};
             SDL_BlitSurface(titolo, &parte, s.tela, &dove);
             s.ritoccata = 1;
@@ -609,7 +630,7 @@ void titolo_scorrevole(const char *nome) {
             aspetta(resta > 0 ? (uint32_t)resta : 0u, 0);
         }
     }
-    if (titolo) SDL_FreeSurface(titolo);
+    SDL_FreeSurface(titolo);
 }
 
 /* Gioca un filmato fino in fondo. ESC lo ferma e chiede se uscire. */

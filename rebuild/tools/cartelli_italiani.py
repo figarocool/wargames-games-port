@@ -50,6 +50,24 @@ FRASI = {
     "32": "Ora tocca a te: prova a rientrare !",
 }
 
+# La scritta che scorre nella presentazione: tre pezzi e la colonna da cui
+# partono. Il gioco li fa passare uno per volta, tagliando vicino a 475 e 1455.
+TITOLO = {0: "COPYRIGHT (C) 2026 8BYTE SOFTWARE", 490: "GIOCO DI TESTO ISPIRATO AL FILM: TU SEI DAVID LIGHTMAN",
+          1470: "PREPARATI A INIZIARE..."}
+
+
+def titolo():
+    tela = Image.new("RGB", (1771, 32), (4, 4, 4))
+    inizi = [*TITOLO, tela.width]
+    for (x, frase), fine in zip(TITOLO.items(), inizi[1:]):
+        lettere = ImageFont.truetype(CARATTERE, 30)
+        x0, y0, x1, y1 = lettere.getbbox(frase)
+        pezzo = Image.new("L", (x1 - x0, y1 - y0))
+        ImageDraw.Draw(pezzo).text((-x0, -y0), frase, font=lettere, fill=255)
+        pezzo = pezzo.resize((fine - x - 12, 28), Image.LANCZOS)
+        tela.paste((255, 255, 255), (x, 2), pezzo)
+    return tela
+
 
 def cartello(frase):
     lettere = ImageFont.truetype(CARATTERE, 24)
@@ -66,4 +84,5 @@ def cartello(frase):
 if __name__ == "__main__":
     for numero, frase in FRASI.items():
         cartello(frase).save(USCITA / f"Wartxt{numero}.dat", "BMP")
+    titolo().save(USCITA / "Warints2.dat", "BMP")
     print(f"{len(FRASI)} cartelli in {USCITA}")
